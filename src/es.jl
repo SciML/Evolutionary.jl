@@ -116,16 +116,11 @@ function update_state!(objfun, constraints, state, population::AbstractVector{IT
 
     # Select new parent population
     if selection == :plus
-        idxs = sortperm(vcat(state.fitness, fitoff))[1:μ]
-        skip = idxs[idxs.<=μ]
-        for i = 1:μ
-            if idxs[i] ∉ skip
-                ii = idxs[i] - μ
-                population[i] = offspring[ii]
-                state.strategies[i] = stgoff[ii]
-                state.fitness[i] = fitoff[ii]
-            end
-        end
+        fitness = vcat(state.fitness, fitoff)
+        idxs = sortperm(fitness)[1:μ]
+        population .= vcat(population, offspring)[idxs]
+        state.strategies .= vcat(state.strategies, stgoff)[idxs]
+        state.fitness .= fitness[idxs]
     else
         idxs = sortperm(fitoff)[1:μ]
         for (i,j) in enumerate(idxs)
