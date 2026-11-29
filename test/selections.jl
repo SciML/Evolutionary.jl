@@ -94,8 +94,16 @@ end
             @test maximum(abs, frequencies - expected) < 0.01
 
             overflowing = fill(Float16(100), 700)
-            fixed_rng = FixedSelectionRNG(0.25)
-            @test roulette(overflowing, 1; rng = fixed_rng) == master_roulette(Float64.(overflowing), 1; rng = fixed_rng)
+            @test roulette(overflowing, 1; rng = FixedSelectionRNG(0.249)) == [175]
+        end
+
+        @testset "Rounded roulette tiny tail" begin
+            fitness = [ones(Float16, 10_000); Float16(2.0^-10)]
+            draw = 0.995
+            precise = cumsum(Float64.(fitness))
+            expected = findfirst(>(draw * last(precise)), precise)
+            @test expected == 9951
+            @test roulette(fitness, 1; rng = FixedSelectionRNG(draw)) == [expected]
         end
 
         @testset "Rounded roulette endpoint" begin

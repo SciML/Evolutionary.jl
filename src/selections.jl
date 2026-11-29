@@ -33,10 +33,9 @@ function ranklinear(sp::Real)
             end
             return selected
         end
-        ranks = invperm(sortperm(fitness))
         prob = Vector{Float64}(undef, λ)
-        for i in 1:λ
-            prob[i] = (2 - sp + 2 * (sp - 1) * (ranks[i] - 1) / (λ - 1)) / λ
+        for (rank, index) in enumerate(sortperm(fitness))
+            prob[index] = (2 - sp + 2 * (sp - 1) * (rank - 1) / (λ - 1)) / λ
         end
         return pselection(rng, prob, N)
     end
@@ -89,9 +88,9 @@ function roulette(
     total = sum(absf)
     if total isa Float16 && isinf(total) && all(isfinite, absf)
         wide_absf = Float64.(absf)
-        return pselection(rng, wide_absf ./ sum(wide_absf), N)
+        return pselection(rng, wide_absf ./ sum(wide_absf), N, fitness)
     end
-    return pselection(rng, absf ./ total, N)
+    return pselection(rng, absf ./ total, N, fitness)
 end
 
 """
@@ -232,11 +231,12 @@ best(fitness::Vector{<:Real}, N::Int; kwargs...) = fill(last(findmin(fitness)), 
 
 
 # Utilities: selection
-function pselection(rng::AbstractRNG, prob::Vector{<:Real}, N::Int)
+function pselection(rng::AbstractRNG, prob::Vector{<:Real}, N::Int, fitness = nothing)
     N == 0 && return Int[]
     cp = cumsum(prob)
     selected = Vector{Int}(undef, N)
     n = length(cp)
+    precise_cp = nothing
     for i in 1:N
         j = 1
         r = rand(rng)
@@ -244,16 +244,57 @@ function pselection(rng::AbstractRNG, prob::Vector{<:Real}, N::Int)
             j += 1
         end
         if j > n
-            # Cumulative rounding can leave part of the draw interval uncovered.
-            last_positive = findlast(>(0), prob)
-            last_positive === nothing && throw(BoundsError(cp, j))
-            j = last_positive
+            # Reuse the same draw against the original weights after an overrun.
+            if fitness !== nothing && n > 0
+                precise_cp === nothing && (precise_cp = precise_roulette_cumsum(fitness))
+                precise_draw = precise_cp isa Vector{Float64} ? Float64(r) : roulette_rational(r)
+                j = something(findfirst(>(precise_draw * last(precise_cp)), precise_cp), j)
+            end
+            if j > n
+                last_positive = fitness === nothing ? findlast(>(0), prob) : findlast(w -> abs(w) > 0, fitness)
+                last_positive === nothing && throw(BoundsError(cp, j))
+                j = last_positive
+            end
         end
         selected[i] = j
     end
     return selected
 end
 pselection(prob, N::Int) = pselection(default_rng(), prob, N)
+
+function precise_roulette_cumsum(fitness)
+    if all(w -> w isa Union{Float16, Float32}, fitness)
+        return cumsum(abs.(Float64.(fitness)))
+    end
+    return cumsum(abs.(roulette_rational.(fitness)))
+end
+
+roulette_rational(value) = Rational{BigInt}(value)
+roulette_rational(value::AbstractIrrational) = roulette_rational(BigFloat(value; precision = 256))
+
+function roulette_rational(value::BigFloat)
+    bits = precision(value)
+    if bits <= precision(BigFloat) || iszero(value) || !isfinite(value)
+        return Rational{BigInt}(value)
+    end
+
+    # Recover the stored significand without changing Julia's working precision.
+    shift = exponent(value) + 1 - bits
+    negative = signbit(value)
+    unit = (BigInt(negative ? -1 : 1) << max(shift, 0)) // (BigInt(1) << max(-shift, 0))
+    lower = BigInt(1) << (bits - 1)
+    upper = lower << 1
+    while upper - lower > 1
+        middle = (lower + upper) >> 1
+        candidate = middle * unit
+        if negative ? candidate >= value : candidate <= value
+            lower = middle
+        else
+            upper = middle
+        end
+    end
+    return lower * unit
+end
 
 function randexcl(rng::AbstractRNG, itr, exclude, dims::Int)
     idxs = Int[]
