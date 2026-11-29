@@ -210,7 +210,12 @@ function update_state!(
         zi ./= norm(zi)
     end
     y_λ = B * D * z_cov
-    rank_μ = c_μ * sum((wi < 0 ? N * wi : wi) * (yi * yi') for (wi, yi) in zip(w, eachcol(y_λ)))
+    rank_μ = if -last(w) < floatmax(T) / N
+        c_μ * sum((wi < 0 ? N * wi : wi) * (yi * yi') for (wi, yi) in zip(w, eachcol(y_λ)))
+    else
+        # Apply the learning rate before scaling extreme negative weights by N.
+        sum((wi < 0 ? N * (c_μ * wi) : c_μ * wi) * (yi * yi') for (wi, yi) in zip(w, eachcol(y_λ)))
+    end
     # update covariance
     c1a = c_1 * (1 - (1 - h_σ) * c_c * (2 - c_c))
     state.C .= (1 - c1a - c_μ * sum(w)) .* state.C + rank_1 + rank_μ

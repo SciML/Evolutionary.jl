@@ -161,6 +161,32 @@ using StableRNGs
         end
     end
 
+    @testset "CMA-ES subnormal fixed repair" begin
+        m = CMAES(lambda = 2, weights = [1.0, -1.0], c_mu = 0.1, c_1 = 0.2, c_c = 0.2, c_sigma = 0.2)
+        opts = Evolutionary.Options(rng = StableRNG(42))
+        initial = zeros(2)
+        objfun = Evolutionary.EvolutionaryObjective(x -> sum(abs2, x), initial)
+        population = [copy(initial)]
+        state = Evolutionary.initial_state(m, opts, objfun, population)
+        state.C .= [1.0 0.0; 0.0 4.0]
+        δ = nextfloat(0.0)
+        fixed = [δ, 2δ]
+        constraints = BoxConstraints(fixed, fixed)
+
+        @test !Evolutionary.update_state!(objfun, constraints, state, population, m, opts, 1)
+        @test abs.(state.z) == fill(2δ, 2, 2)
+        # The whitened unit direction has equal components. Its outer product
+        # in search coordinates is [0.5 1; 1 2], with covariance weight -0.2.
+        @test state.C ≈ [0.7 -0.2; -0.2 2.8]
+    end
+
+    @testset "CMA-ES large negative weight" begin
+        m = CMAES(lambda = 2, weights = [1.0, -1.0e308], c_mu = 1.0e-309, c_1 = 0.1, c_c = 0.2, c_sigma = 0.2)
+        opts = Evolutionary.Options(iterations = 2, rng = StableRNG(42))
+        result = Evolutionary.optimize(x -> sum(abs2, x), zeros(2), m, opts)
+        @test Evolutionary.f_calls(result) == 4
+    end
+
     # CMA-ES under random selection: the step size neither collapses nor explodes,
     # and the covariance matrix stays symmetric
     Random.seed!(rng, 42)
