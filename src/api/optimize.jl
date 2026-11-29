@@ -92,21 +92,22 @@ function optimize(
     converged, counter_tol = false, 0 # tolerance convergence
     is_moo = ismultiobjective(objfun)
 
-    run_metrics = ConvergenceMetric[copy_metric(m) for m in metrics(method)]
-    check_convergence = !has_never_metric(run_metrics)
+    configured_metrics = metrics(method)
+    check_convergence = !has_never_metric(configured_metrics)
+    option_metrics = ConvergenceMetric[]
     if check_convergence
         if !isinf(options.abstol)
-            for m in run_metrics
-                m.tol = options.abstol
+            if is_moo
+                for metric in configured_metrics
+                    metric isa GD && push!(option_metrics, GD(options.abstol, metric.inverted))
+                end
+                isempty(option_metrics) && push!(option_metrics, GD(options.abstol))
+            else
+                push!(option_metrics, AbsDiff(options.abstol))
             end
         end
         if !(isinf(options.reltol) || is_moo)
-            idx = findfirst(m -> m isa RelDiff, run_metrics)
-            if idx === nothing
-                push!(run_metrics, RelDiff(options.reltol))
-            else
-                run_metrics[idx].tol = options.reltol
-            end
+            push!(option_metrics, RelDiff(options.reltol))
         end
     end
 
@@ -121,7 +122,8 @@ function optimize(
         update_state!(objfun, constraints, state, population, method, options, iteration) && break
 
         # evaluate convergence
-        converged = check_convergence && assess_convergence(state, run_metrics)
+        converged = check_convergence &&
+            (assess_convergence(state, method) || any(assess!(metric, state) for metric in option_metrics))
 
         # check convergence persistence
         counter_tol = converged ? counter_tol + 1 : 0
@@ -145,6 +147,8 @@ function optimize(
 
     after_while!(objfun, state, method, options)
 
+    configured_metrics = metrics(method)
+    result_metrics = isempty(option_metrics) ? configured_metrics : vcat(configured_metrics, option_metrics)
     return EvolutionaryOptimizationResults(
         method,
         minimizer(state),
@@ -152,7 +156,7 @@ function optimize(
         iteration,
         iteration == options.iterations,
         converged,
-        run_metrics,
+        result_metrics,
         tr,
         f_calls(objfun),
         options.time_limit,

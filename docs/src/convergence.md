@@ -17,6 +17,14 @@ calculations.
 
 ## Convergence Metrics
 
+Use `Never()` to disable metric-based convergence and use an iteration limit or
+another stopping condition.
+
+```julia
+method = CMAES(metrics = ConvergenceMetric[Evolutionary.Never()])
+Evolutionary.optimize(f, x0, method, Evolutionary.Options(iterations = 100))
+```
+
 ```@docs
 Evolutionary.AbsDiff
 Evolutionary.RelDiff
