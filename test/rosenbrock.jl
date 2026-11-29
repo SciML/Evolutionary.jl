@@ -180,11 +180,35 @@ using StableRNGs
         @test state.C ≈ [0.7 -0.2; -0.2 2.8]
     end
 
+    @testset "CMA-ES subnormal covariance cancellation" begin
+        m = CMAES(lambda = 2, weights = [1.0, -1.0], c_mu = 1.0, c_1 = 0.0, c_c = 0.2, c_sigma = 0.2)
+        opts = Evolutionary.Options(rng = StableRNG(42))
+        population = [zeros(2)]
+        objfun = Evolutionary.EvolutionaryObjective(x -> sum(abs2, x), first(population))
+        state = Evolutionary.initial_state(m, opts, objfun, population)
+        δ = nextfloat(0.0)
+        state.C .= [δ 0.0; 0.0 1.0]
+        fixed = state.σ .* [sqrt(δ), 1.0]
+        constraints = BoxConstraints(fixed, fixed)
+
+        @test !Evolutionary.update_state!(objfun, constraints, state, population, m, opts, 1)
+        @test state.C[1, 1] == δ
+    end
+
     @testset "CMA-ES large negative weight" begin
         m = CMAES(lambda = 2, weights = [1.0, -1.0e308], c_mu = 1.0e-309, c_1 = 0.1, c_c = 0.2, c_sigma = 0.2)
         opts = Evolutionary.Options(iterations = 2, rng = StableRNG(42))
         result = Evolutionary.optimize(x -> sum(abs2, x), zeros(2), m, opts)
         @test Evolutionary.f_calls(result) == 4
+
+        Random.seed!(opts.rng, 42)
+        population = [zeros(2)]
+        objfun = Evolutionary.EvolutionaryObjective(x -> sum(abs2, x), first(population))
+        state = Evolutionary.initial_state(m, opts, objfun, population)
+        for itr in 1:2
+            @test !Evolutionary.update_state!(objfun, Evolutionary.NoConstraints(), state, population, m, opts, itr)
+            @test all(isfinite, state.C)
+        end
     end
 
     # CMA-ES under random selection: the step size neither collapses nor explodes,

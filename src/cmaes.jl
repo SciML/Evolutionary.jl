@@ -209,12 +209,27 @@ function update_state!(
         zi ./= scale
         zi ./= norm(zi)
     end
-    y_λ = B * D * z_cov
-    rank_μ = if -last(w) < floatmax(T) / N
+    BD = B * D
+    y_λ = BD * z_cov
+    weight_limit = floatmax(T) / N
+    min_step = sqrt(floatmin(T))
+    max_step = sqrt(weight_limit / max(one(T), -last(w)))
+    rank_μ = if -last(w) < weight_limit &&
+            all(d -> iszero(d) || d ≥ min_step, D.diag) &&
+            all(y -> iszero(y) || min_step ≤ abs(y) < max_step, y_λ)
         c_μ * sum((wi < 0 ? N * wi : wi) * (yi * yi') for (wi, yi) in zip(w, eachcol(y_λ)))
     else
-        # Apply the learning rate before scaling extreme negative weights by N.
-        sum((wi < 0 ? N * (c_μ * wi) : c_μ * wi) * (yi * yi') for (wi, yi) in zip(w, eachcol(y_λ)))
+        # Split the magnitude across the two factors of the outer product.
+        # Keep the learning rate and weight separate until taking their roots.
+        rate = sqrt(abs(c_μ))
+        dimension = sqrt(T(N))
+        sum(zip(w, eachcol(z_cov), eachcol(y_λ))) do (wi, zi, yi)
+            scale = rate * sqrt(abs(wi))
+            wi < 0 && (scale *= dimension)
+            # Boost before the transform and damp after it to preserve tiny steps.
+            step = scale > 1 ? BD * (scale .* zi) : scale .* yi
+            return (sign(c_μ) * sign(wi)) * (step * step')
+        end
     end
     # update covariance
     c1a = c_1 * (1 - (1 - h_σ) * c_c * (2 - c_c))
