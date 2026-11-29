@@ -2,76 +2,106 @@
 
 A Julia package for [evolutionary](http://www.scholarpedia.org/article/Evolution_strategies) & [genetic](http://en.wikipedia.org/wiki/Genetic_algorithm) algorithms.
 
-[![Build Status](https://travis-ci.org/wildart/Evolutionary.jl.svg?branch=master)](https://travis-ci.org/wildart/Evolutionary.jl)
-[![Coverage Status](https://img.shields.io/coveralls/wildart/Evolutionary.jl.svg)](https://coveralls.io/r/wildart/Evolutionary.jl?branch=master)
-[![Documentation Status](https://readthedocs.org/projects/evolutionaryjl/badge/?version=latest)](https://readthedocs.org/projects/evolutionaryjl/?badge=latest)
+| **Documentation** | **Build Status** | **References** |
+|:-------------------------------------------------------------------------------:|:-----------------------------------------------------------------------------------------------:|:-:|
+| [![][docs-stable-img]][docs-stable-url] [![][docs-dev-img]][docs-dev-url] | [![][CI-img]][CI-url] [![][coverage-img]][coverage-url] | [![][doi-img]][doi-url]
+
 
 ## Installation
 
-For julia 0.6 and lower, run following command
+The package can be installed with the Julia package manager.
+From the Julia REPL, type `]` to enter the Pkg REPL mode and run:
 
-```julia
-Pkg.add("Evolutionary")
+```
+pkg> add Evolutionary
 ```
 
-For julia 0.7 and higher, run in the package manager mode
-```
-pkg> add https://github.com/wildart/Evolutionary.jl.git#v0.2.0
-```
+## Algorithms
 
-## Functionalities
-
-#### Algorithms
-
-- (μ/ρ(+/,)λ)-SA-ES
-- (μ/μ_I,λ)-CMA-ES
+- (μ/ρ(+/,)λ)-SA-ES (ES)
+- (μ/μ<sub>I</sub>,λ)-CMA-ES (CMAES)
 - Genetic Algorithms (GA)
+  - Multi-objective: NSGA-II (NSGA2)
+- Differential Evolution (DE)
+- Genetic Programming (TreeGP)
 
-#### Operators
+## Operators
 
 - Mutations
-    - (an)isotropic mutation (for ES)
-    - binary flip
+  - ES
+    - (an)isotropic Gaussian
+    - (an)isotropic Cauchy
+  - GA
+    - binary
+      - flip
+      - inversion
     - real valued
+      - uniform
+      - Gaussian
+      - BGA (domain range)
+      - (MI)PM (power)
+      - PLM (polynomial)
     - combinatorial
-        - inversion
-        - insertion
-        - swap2
-        - scramble
-        - shifting
+      - inversion
+      - insertion
+      - swap2
+      - scramble
+      - shifting
 
 - Recombinations
-	- average
-	- marriage
+  - average
+  - marriage
 
 - Crossovers
-	- binary
-		- N-point
-		- uniform
-	- real valued
-		- discrete
-		- weighted average
-		- intermediate
-		- line
-	- permutation
-		- PMX
-		- OX1
-		- OX2
-		- CX
-		- POS
+  - binary
+    - SPX (single point)
+    - TPX (two point)
+    - SHFX (shuffle)
+    - UX (uniform)
+    - BINX (binary)
+    - EXPX (exponential)
+    - BSX (binary subset)
+  - real valued
+    - DC (discrete)
+    - AX (average)
+    - WAX (weighted average)
+    - IC (intermediate)
+    - LC (line)
+    - HX (heuristic)
+    - (MI)LX (Laplace)
+    - SBX (simulated binary)
+  - combinatorial
+    - PMX (partially-mapped)
+    - OX1 (order)
+    - OX2 (order-based)
+    - CX (cycle)
+    - POS (position-based)
 
 - Selections
-	- rank-based fitness assignment
-	- (μ, λ)-uniform ranking
-	- roulette
-	- stochastic universal sampling (SUS)
-	- tournament
-	- truncation
+  - rank-based fitness assignment
+  - (μ, λ)-uniform ranking
+  - roulette (fitness proportionate selection, FSP)
+  - stochastic universal sampling (SUS)
+  - tournament
+  - truncation
 
 
-## TODO
-* Documentation
-* Concurrent implementation
+[docs-dev-img]: https://img.shields.io/badge/docs-dev-blue.svg
+[docs-dev-url]: https://docs.sciml.ai/Evolutionary/dev/
 
-## Resources
-- **Documentation:** <http://evolutionaryjl.readthedocs.org/en/latest/index.html>
+[docs-stable-img]: https://img.shields.io/badge/docs-stable-blue.svg
+[docs-stable-url]: https://docs.sciml.ai/Evolutionary/stable/
+
+[travis-img]: https://travis-ci.org/wildart/Evolutionary.jl.svg?branch=master
+[travis-url]: https://travis-ci.org/wildart/Evolutionary.jl
+
+[CI-img]: https://github.com/SciML/Evolutionary.jl/actions/workflows/Tests.yml/badge.svg
+[CI-url]: https://github.com/SciML/Evolutionary.jl/actions/workflows/Tests.yml
+
+[coverage-img]: https://codecov.io/gh/SciML/Evolutionary.jl/branch/master/graph/badge.svg
+[coverage-url]: https://codecov.io/gh/SciML/Evolutionary.jl
+
+[issues-url]: https://github.com/wildart/Evolutionary.jl/issues
+
+[doi-img]: https://zenodo.org/badge/DOI/10.5281/zenodo.5110647.svg
+[doi-url]: https://doi.org/10.5281/zenodo.5110647

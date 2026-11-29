@@ -1,115 +1,144 @@
-# Evolution Strategy
-# ==================
-#
-# Implementation: (μ/ρ(+/,)λ)-ES
-#
-# μ is the number of parents
-# ρ ≤ μ the mixing number (i.e., the number of parents involved in the procreation of an offspring)
-# λ is the number of offspring.
-#
-# Comma-selection (μ<λ must hold): parents are deterministically selected from the set of the offspring
-# Plus-selection: parents are deterministically selected from the set of both the parents and offspring
-#
-function es(  objfun::Function, N::Int;
-              initPopulation::Individual = ones(N),
-              initStrategy::Strategy = strategy(),
-              recombination::Function = (rs->rs[1]),
-              srecombination::Function = (ss->ss[1]),
-              mutation::Function = ((r,m)->r),
-              smutation::Function = (s->s),
-              termination::Function = (x->false),
-              μ::Integer = 1,
-              ρ::Integer = μ,
-              λ::Integer = 1,
-              selection::Symbol = :plus,
-              iterations::Integer = N*100,
-              verbose = false, debug = false,
-              interim = false)
+"""
+Implementation of Evolution Strategy: (μ/ρ(+/,)λ)-ES
+
+The constructor takes following keyword arguments:
+
+- `initStrategy`: an initial strategy description, (default: empty)
+- `recombination`: ES recombination function for population (default: `first`), see [Crossover](@ref)
+- `srecombination`: ES recombination function for strategies (default: `first`), see [Crossover](@ref)
+- `mutation`: [Mutation](@ref) function for population (default: [`nop`](@ref))
+- `smutation`: [Mutation](@ref) function for strategies (default: [`nop`](@ref))
+- `μ`/`mu`: the number of parents
+- `ρ`/`rho`: the mixing number, ρ ≤ μ, (i.e., the number of parents involved in the procreation of an offspring)
+- `λ`/`lambda`: the number of offspring
+- `selection`: the selection strategy `:plus` or `:comma` (default: `:plus`)
+- `metrics` is a collection of convergence metrics.
+"""
+struct ES{T1, T2, T3, T4} <: AbstractOptimizer
+    initStrategy::AbstractStrategy
+    recombination::T1
+    srecombination::T2
+    mutation::T3
+    smutation::T4
+    μ::Integer
+    ρ::Integer
+    λ::Integer
+    selection::Symbol
+    metrics::ConvergenceMetrics
+
+    ES(;
+        initStrategy::AbstractStrategy = NoStrategy(),
+        recombination::T1 = first,
+        srecombination::T2 = first,
+        mutation::T3 = nop,
+        smutation::T4 = nop,
+        μ::Integer = 1,
+        mu::Integer = μ,
+        ρ::Integer = μ,
+        rho::Integer = ρ,
+        λ::Integer = 1,
+        lambda::Integer = λ,
+        selection::Symbol = :plus,
+        metrics::ConvergenceMetrics = ConvergenceMetric[AbsDiff(1.0e-10)]
+    ) where {T1, T2, T3, T4} =
+        new{T1, T2, T3, T4}(
+        initStrategy, recombination, srecombination, mutation,
+        smutation, mu, rho, lambda, selection, metrics
+    )
+end
+population_size(method::ES) = method.μ
+default_options(method::ES) = (iterations = 1000,)
+summary(m::ES) = "($(m.μ)/$(m.ρ)$(m.selection == :plus ? '+' : ',')$(m.λ))-ES"
+show(io::IO, m::ES) = print(io, summary(m))
+
+mutable struct ESState{T, IT, ST} <: AbstractOptimizerState
+    N::Int
+    fitness::Vector{T}
+    strategies::Vector{ST}
+    fittest::IT
+end
+value(s::ESState) = first(s.fitness)
+minimizer(s::ESState) = s.fittest
+"""
+    strategy(state)
+
+Return the current strategy stored in an evolution-strategy optimizer state.
+"""
+strategy(s::ESState) = first(s.strategies)
+
+"""Initialization of ES algorithm state"""
+function initial_state(method::ES, options, objfun, population)
+    T = typeof(value(objfun))
+    individual = first(population)
+    N = length(individual)
+
+    # Populate fitness and strategies
+    fitness = map(i -> value(objfun, i), population)
+    strategies = Array{AbstractStrategy}(undef, method.μ)
+    for i in 1:method.μ
+        strategies[i] = copy(method.initStrategy)
+    end
+
+    # setup initial state
+    return ESState(N, fitness, strategies, copy(individual))
+end
+
+function update_state!(objfun, constraints, state, population::AbstractVector{IT}, method::ES, options, itr) where {IT}
+    @unpack initStrategy, recombination, srecombination, mutation, smutation, μ, ρ, λ, selection = method
+    evaltype = options.parallelization
+    rng = options.rng
 
     @assert ρ <= μ "Number of parents involved in the procreation of an offspring should be no more then total number of parents"
     if selection == :comma
         @assert μ < λ "Offspring population must be larger then parent population"
     end
-
-    store = Dict{Symbol,Any}()
-
-    # Initialize parent population
-    individual = getIndividual(initPopulation, N)
-    population = fill(individual, μ)
-    fitness = zeros(μ)
-    for i in 1:μ
-        if isa(initPopulation, Vector)
-            population[i] = initPopulation.*rand(N)
-        elseif isa(initPopulation, Matrix)
-            population[i] = initPopulation[:, i]
-        else # Creation function
-            population[i] = initPopulation(N)
-        end
-        fitness[i] = objfun(population[i])
-        debug && println("INIT $(i): $(population[i]) : $(fitness[i])")
-    end
-    offspring = Array{typeof(individual)}(undef, λ)
+    offspring = Array{IT}(undef, λ)
     fitoff = fill(Inf, λ)
-    stgpop = fill(initStrategy, μ)
-    stgoff = fill(initStrategy, λ)
+    stgoff = Array{AbstractStrategy}(undef, λ)
 
-    keep(interim, :fitness, copy(fitness), store)
-
-    # Generation cycle
-    count = 0
-    while true
-
-        for i in 1:λ
-            # Recombine the ρ selected parents to form a recombinant individual
-            if ρ == 1
-                j = rand(1:μ)
-                recombinantStrategy = stgpop[j]
-                recombinant = copy(population[j])
-            else
-                idx = randperm(μ)[1:ρ]
-                recombinantStrategy = srecombination(stgpop[idx])
-                recombinant = recombination(population[idx])
-            end
-
-            # Mutate the strategy parameter set of the recombinant
-            stgoff[i] = smutation(recombinantStrategy)
-
-            # Mutate the objective parameter set of the recombinant using the mutated strategy parameter set
-            # to control the statistical properties of the object parameter mutation
-            offspring[i] = mutation(recombinant, stgoff[i])
-
-            # Evaluate fitness
-            fitoff[i] = objfun(offspring[i])
-        end
-
-        # Select new parent population
-        if selection == :plus
-            idx = sortperm(vcat(fitness, fitoff))[1:μ]
-            skip = idx[idx.<=μ]
-            for i = 1:μ
-                if idx[i] ∉ skip
-                    ii = idx[i] - μ
-                    population[i] = offspring[ii]
-                    stgpop[i] = stgoff[ii]
-                    fitness[i] = fitoff[ii]
-                end
-            end
+    for i in 1:λ
+        # Recombine the ρ selected parents to form a recombinant individual
+        if ρ == 1
+            j = rand(rng, 1:μ)
+            recombinantStrategy = state.strategies[j]
+            recombinant = copy(population[j])
         else
-            idx = sortperm(fitoff)[1:μ]
-            population = offspring[idx]
-            stgpop = stgoff[idx]
-            fitness = fitoff[idx]
+            idx = randperm(rng, μ)[1:ρ]
+            recombinantStrategy = srecombination(state.strategies[idx])
+            recombinant = recombination(population[idx]; rng = rng)
         end
-        keep(interim, :fitness, copy(fitness), store)
-        keep(interim, :fitoff, copy(fitoff), store)
 
-        # termination condition
-        count += 1
-        if count == iterations || termination(stgpop[1])
-            break
-        end
-        verbose && println("BEST: $(fitness[1]): $(stgpop[1])")
+        # Mutate the strategy parameter set of the recombinant
+        stgoff[i] = smutation(recombinantStrategy; rng = rng)
+
+        # Mutate the objective parameter set of the recombinant using the mutated strategy parameter set
+        # to control the statistical properties of the object parameter mutation
+        off = mutation(recombinant, stgoff[i]; rng = rng)
+
+        # Apply constraints
+        offspring[i] = apply!(constraints, off)
     end
 
-    return population[1], fitness[1], count, store
+    # calculate fitness of the population
+    evaluate!(objfun, fitoff, offspring, constraints)
+
+    # Select new parent population
+    if selection == :plus
+        idxs = sortperm(vcat(state.fitness, fitoff))[1:μ]
+        population .= vcat(population, offspring)[idxs]
+        state.strategies .= vcat(state.strategies, stgoff)[idxs]
+        state.fitness .= vcat(state.fitness, fitoff)[idxs]
+    else
+        idxs = sortperm(fitoff)[1:μ]
+        for (i, j) in enumerate(idxs)
+            population[i] = offspring[j]
+            state.strategies[i] = stgoff[j]
+            state.fitness[i] = fitoff[j]
+        end
+    end
+
+    # indicate a fittest individual
+    state.fittest = first(population)
+
+    return false
 end

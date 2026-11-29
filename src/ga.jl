@@ -1,142 +1,161 @@
-# Genetic Algorithms
-# ==================
-#         objfun: Objective fitness function
-#              N: Search space dimensionality
-# initPopulation: Search space dimension ranges as a vector, or initial population values as matrix,
-#                 or generation function which produce individual population entities.
-# populationSize: Size of the population
-#  crossoverRate: The fraction of the population at the next generation, not including elite children,
-#                 that is created by the crossover function.
-#   mutationRate: Probability of chromosome to be mutated
-#              ɛ: Positive integer specifies how many individuals in the current generation
-#                 are guaranteed to survive to the next generation.
-#                 Floating number specifies fraction of population.
-#
-function ga(objfun::Function, N::Int;
-            initPopulation::Individual = ones(N),
-            lowerBounds::Union{Nothing, Vector} = nothing,
-            upperBounds::Union{Nothing, Vector} = nothing,
-            populationSize::Int = 50,
-            crossoverRate::Float64 = 0.8,
-            mutationRate::Float64 = 0.1,
-            ɛ::Real = 0,
-            selection::Function = ((x,n)->1:n),
-            crossover::Function = ((x,y)->(y,x)),
-            mutation::Function = (x->x),
-            iterations::Integer = 100*N,
-            tol = 0.0,
-            tolIter = 10,
-            verbose = false,
-            debug = false,
-            interim = false)
+"""
+Implementation of Genetic Algorithm
 
-    store = Dict{Symbol,Any}()
+The constructor takes following keyword arguments:
 
-    # Setup parameters
-    elite = isa(ɛ, Int) ? ɛ : round(Int, ɛ * populationSize)
-    fitFunc = inverseFunc(objfun)
+- `populationSize`: The size of the population
+- `crossoverRate`: The fraction of the population at the next generation, not including elite children, that is created by the crossover function.
+- `mutationRate`: Probability of chromosome to be mutated
+- `ɛ`/`epsilon`: Positive integer specifies how many individuals in the current generation are guaranteed to survive to the next generation.
+Floating number specifies fraction of population.
+- `selection`: [Selection](@ref) function (default: [`tournament`](@ref))
+- `crossover`: [Crossover](@ref) function (default: [`genop`](@ref))
+- `mutation`: [Mutation](@ref) function (default: [`genop`](@ref))
+- `after_op`: a function that is executed on each individual after mutation operations (default: `identity`)
+- `metrics` is a collection of convergence metrics.
+"""
+struct GA{T1, T2, T3, T4} <: AbstractOptimizer
+    populationSize::Int
+    crossoverRate::Float64
+    mutationRate::Float64
+    ɛ::Real
+    selection::T1
+    crossover::T2
+    mutation::T3
+    after_op::T4
+    metrics::ConvergenceMetrics
 
-    # Initialize population
-    individual = getIndividual(initPopulation, N)
-    fitness = zeros(populationSize)
-    population = Array{typeof(individual)}(undef, populationSize)
-    offspring = similar(population)
+    GA(;
+        populationSize::Int = 50, crossoverRate::Float64 = 0.8, mutationRate::Float64 = 0.1,
+        ɛ::Real = 0, epsilon::Real = ɛ,
+        selection::T1 = tournament(2),
+        crossover::T2 = genop,
+        mutation::T3 = genop,
+        after_op::T4 = identity,
+        metrics = ConvergenceMetric[AbsDiff(1.0e-12)]
+    ) where {T1, T2, T3, T4} =
+        new{T1, T2, T3, T4}(populationSize, crossoverRate, mutationRate, epsilon, selection, crossover, mutation, after_op, metrics)
+end
+population_size(method::GA) = method.populationSize
+"""
+    default_options(method)
 
-    # Generate population
-    for i in 1:populationSize
-        if isa(initPopulation, Vector)
-            population[i] = initPopulation.*rand(eltype(initPopulation), N)
-        elseif isa(initPopulation, Matrix)
-            population[i] = initPopulation[:, i]
-        elseif isa(initPopulation, Function)
-            population[i] = initPopulation(N) # Creation function
-        else
-            error("Cannot generate population")
+Return the default optimization options for an evolutionary method.
+"""
+default_options(method::GA) = (iterations = 1000,)
+summary(m::GA) = "GA[P=$(m.populationSize),x=$(m.crossoverRate),μ=$(m.mutationRate),ɛ=$(m.ɛ)]"
+show(io::IO, m::GA) = print(io, summary(m))
+
+mutable struct GAState{T, IT} <: AbstractOptimizerState
+    N::Int
+    eliteSize::Int
+    fitness::T
+    fitpop::Vector{T}
+    fittest::IT
+end
+value(s::GAState) = s.fitness
+minimizer(s::GAState) = s.fittest
+
+"""Initialization of GA algorithm state"""
+function initial_state(method::GA, options, objfun, population)
+    T = typeof(value(objfun))
+    N = first(population) isa Expr ? nodes(first(population)) : length(first(population))
+
+    # evaluate elite size and extend population
+    eliteSize = isa(method.ɛ, Int) ? method.ɛ : round(Int, method.ɛ * method.populationSize)
+    if eliteSize > 0
+        for i in 1:eliteSize
+            push!(population, copy(first(population)))
         end
-        fitness[i] = fitFunc(population[i])
-        debug && println("INIT $(i): $(population[i]) : $(fitness[i])")
-    end
-    fitidx = sortperm(fitness, rev = true)
-    keep(interim, :fitness, copy(fitness), store)
-
-    # Generate and evaluate offspring
-    itr = 1
-    bestFitness = 0.0
-    bestIndividual = 0
-    fittol = 0.0
-    fittolitr = 1
-    while true
-        debug && println("BEST: $(fitidx)")
-
-        # Select offspring
-        selected = selection(fitness, populationSize)
-
-        # Perform mating
-        offidx = randperm(populationSize)
-        for i in 1:2:populationSize
-            j = (i == populationSize) ? i-1 : i+1
-            if rand() < crossoverRate
-                debug && println("MATE $(offidx[i])+$(offidx[j])>: $(population[selected[offidx[i]]]) : $(population[selected[offidx[j]]])")
-                offspring[i], offspring[j] = crossover(population[selected[offidx[i]]], population[selected[offidx[j]]])
-                debug && println("MATE >$(offidx[i])+$(offidx[j]): $(offspring[i]) : $(offspring[j])")
-            else
-                offspring[i], offspring[j] = population[selected[i]], population[selected[j]]
-            end
-        end
-
-        # Perform mutation
-        for i in 1:populationSize
-            if rand() < mutationRate
-                debug && println("MUTATED $(i)>: $(offspring[i])")
-                mutation(offspring[i])
-                debug && println("MUTATED >$(i): $(offspring[i])")
-            end
-        end
-
-        # Elitism
-        if elite > 0
-            for i in 1:elite
-                subs = rand(1:populationSize)
-                debug && println("ELITE $(fitidx[i])=>$(subs): $(population[fitidx[i]]) => $(offspring[subs])")
-                offspring[subs] = population[fitidx[i]]
-            end
-        end
-
-        # New generation
-        for i in 1:populationSize
-            population[i] = offspring[i]
-            fitness[i] = fitFunc(offspring[i])
-            debug && println("FIT $(i): $(fitness[i])")
-        end
-        fitidx = sortperm(fitness, rev = true)
-        bestIndividual = fitidx[1]
-        curGenFitness = Float64(objfun(population[bestIndividual]))
-        fittol = abs(bestFitness - curGenFitness)
-        bestFitness = curGenFitness
-
-        keep(interim, :fitness, copy(fitness), store)
-        keep(interim, :bestFitness, bestFitness, store)
-
-        # Verbose step
-        verbose && println("BEST: $(bestFitness): $(population[bestIndividual]), G: $(itr)")
-
-        # Terminate:
-        #  if fitness tolerance is met for specified number of steps
-        if fittol <= tol
-            if fittolitr > tolIter
-                break
-            else
-                fittolitr += 1
-            end
-        else
-            fittolitr = 1
-        end
-        # if number of iterations more then specified
-        if itr >= iterations
-            break
-        end
-        itr += 1
     end
 
-    return population[bestIndividual], bestFitness, itr, fittol, store
+    # create fitness values
+    fitness = zeros(T, method.populationSize + eliteSize)
+
+    # Evaluate population fitness
+    fitness = map(i -> value(objfun, i), population)
+    minfit, fitidx = findmin(fitness)
+
+    # setup initial state
+    return GAState(N, eliteSize, minfit, fitness, copy(population[fitidx]))
+end
+
+function update_state!(objfun, constraints, state, parents::AbstractVector{IT}, method::GA, options, itr) where {IT}
+    populationSize = method.populationSize
+    rng = options.rng
+
+    # create an offspring popultation
+    offspring = similar(parents)
+
+    # select offspring
+    selected = method.selection(state.fitpop, populationSize, rng = rng)
+
+    # perform mating
+    recombine!(offspring, parents, selected, method, rng = rng)
+
+    # perform mutation
+    mutate!(view(offspring, 1:populationSize), method, constraints, rng = rng)
+
+    # Elitism (copy elite individuals from selection to the offspring)
+    selfit = view(state.fitpop, selected)
+    fitidxs = sortperm(selfit)
+    for i in 1:state.eliteSize
+        subs = populationSize + i
+        offspring[subs] = apply!(constraints, copy(parents[selected[fitidxs[i]]]))
+    end
+
+    # calculate fitness of the population
+    evaluate!(objfun, state.fitpop, offspring, constraints)
+
+    # apply auxiliary function after mutation operations
+    method.after_op !== identity && broadcast!(method.after_op, offspring, offspring)
+
+    # select the best individual
+    minfit, fitidx = findmin(state.fitpop)
+    state.fittest = offspring[fitidx]
+    state.fitness = state.fitpop[fitidx]
+
+    # replace population
+    parents .= offspring
+
+    return false
+end
+
+function recombine!(
+        offspring, parents, selected, method;
+        rng::AbstractRNG = default_rng()
+    )
+    n = length(selected)
+    mates = ((i, i == n ? i - 1 : i + 1) for i in 1:2:n)
+    for (i, j) in mates
+        p1, p2 = parents[selected[i]], parents[selected[j]]
+        if rand(rng) < method.crossoverRate
+            offspring[i], offspring[j] = method.crossover(p1, p2, rng = rng)
+        else
+            offspring[i], offspring[j] = copy(p1), copy(p2)
+        end
+    end
+
+    return
+end
+
+function mutate!(
+        population, method, constraints;
+        rng::AbstractRNG = default_rng()
+    )
+    n = length(population)
+    for i in 1:n
+        if rand(rng) < method.mutationRate
+            method.mutation(population[i], rng = rng)
+        end
+        apply!(constraints, population[i])
+    end
+    return
+end
+
+function evaluate!(objfun, fitness, population, constraints)
+    # calculate fitness of the population
+    value!(objfun, fitness, population)
+    # apply penalty to fitness
+    return penalty!(fitness, constraints, population)
 end
