@@ -1,8 +1,7 @@
-using Documenter, Evolutionary
+using Documenter, Evolutionary, NLSolversBase
 
 makedocs(
     modules = [Evolutionary],
-    doctest = false,
     clean = true,
     sitename = "Evolutionary.jl",
     pages = [
@@ -27,4 +26,4 @@ makedocs(
     ]
 )
 
-deploydocs(repo = "github.com/wildart/Evolutionary.jl.git")
+deploydocs(repo = "github.com/SciML/Evolutionary.jl.git")
