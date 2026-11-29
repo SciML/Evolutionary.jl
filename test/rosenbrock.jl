@@ -101,42 +101,64 @@ using StableRNGs
     @test state.σ < 15
 
     # CMA-ES offspring repaired onto the parent keep the covariance matrix finite
-    for (dim, initial, constraints) in (
-            (1, zeros(1), BoxConstraints(0.0, 1.0, 1)),
-            (3, fill(0.3, 3), BoxConstraints(fill(0.3, 3), fill(0.3, 3))),
+    for (initial, upper) in (
+            (zeros(1), ones(1)),
+            (fill(0.3, 3), fill(0.3, 3)),
         )
         Random.seed!(rng, 42)
         m = CMAES(mu = 5, lambda = 10)
         opts = Evolutionary.Options(rng = rng)
-        objfun = Evolutionary.EvolutionaryObjective(x -> sum(abs2, x .- 0.5), zeros(dim))
+        constraints = BoxConstraints(initial, upper)
+        objfun = Evolutionary.EvolutionaryObjective(x -> sum(abs2, x .- 0.5), zero(initial))
         population = [copy(initial) for _ in 1:m.μ]
         state = Evolutionary.initial_state(m, opts, objfun, population)
-        Evolutionary.update_state!(objfun, constraints, state, population, m, opts, 1)
-        @test all(isfinite, state.C)
+        initial_covariance = copy(state.C)
+        decay = 1 - state.c_1 - state.c_μ * sum(state.wᵢ)
+        for itr in 1:2
+            @test !Evolutionary.update_state!(objfun, constraints, state, population, m, opts, itr)
+            @test all(isfinite, state.C)
+            if initial == upper
+                @test all(iszero, state.z)
+                @test all(iszero, state.s)
+                @test all(iszero, state.s_σ)
+                @test state.C ≈ decay^itr * initial_covariance
+            end
+        end
     end
 
-    @testset "CMA-ES tiny nonzero repairs ($upper)" for upper in (1.0e-200, 1.0f-25)
+    @testset "CMA-ES tiny nonzero repairs ($upper, $initial_covariance)" for (upper, initial_covariance) in (
+            (1.0e-200, 1.0), (1.0f-25, 1.0f0), (1.0e-180, 1.0e-160),
+        )
         T = typeof(upper)
         initial = zeros(T, 1)
         constraints = BoxConstraints(zero(T), upper, 1)
         m = CMAES()
         opts = Evolutionary.Options(rng = StableRNG(42))
+        reference_rng = copy(opts.rng)
         objfun = Evolutionary.EvolutionaryObjective(x -> x[1], initial)
         population = [copy(initial) for _ in 1:m.μ]
         state = Evolutionary.initial_state(m, opts, objfun, population)
-        repaired_step = upper / state.σ
+        state.C .= initial_covariance
+        expected_covariance = initial_covariance
+        decay = 1 - state.c_1 - state.c_μ * sum(state.wᵢ)
+        draws = similar(state.z)
+        for itr in 1:2
+            parent = only(state.parent)
+            sample_scale = state.σ * sqrt(expected_covariance)
+            randn!(reference_rng, draws)
+            repaired_steps = clamp.(parent .+ sample_scale .* draws, zero(T), upper) .- parent
+            ranked_steps = sort(vec(repaired_steps))
 
-        @test !Evolutionary.update_state!(objfun, constraints, state, population, m, opts, 1)
-        @test extrema(abs, state.z) == (zero(T), repaired_step)
-        @test isfinite(only(state.C))
+            # The positive and rank-one updates underflow for these bounds. In
+            # one dimension each nonzero active step contributes its full weight.
+            active_weight = sum((w for (w, step) in zip(state.wᵢ, ranked_steps) if w < 0 && !iszero(step)); init = zero(T))
+            expected_covariance *= decay + state.c_μ * active_weight
 
-        # In one dimension each nonzero negative-weight step contributes its full
-        # weight. Exact zero steps sort first, and the positive updates underflow.
-        first_active = max(m.μ, count(iszero, state.z)) + 1
-        expected = 1 - state.c_1 - state.c_μ * sum(state.wᵢ) +
-            state.c_μ * sum(state.wᵢ[first_active:end])
-        @test only(state.C) ≈ expected
-        @test !Evolutionary.update_state!(objfun, constraints, state, population, m, opts, 2)
+            @test !Evolutionary.update_state!(objfun, constraints, state, population, m, opts, itr)
+            @test state.z ≈ repaired_steps ./ sample_scale
+            @test isfinite(only(state.C))
+            @test only(state.C) ≈ expected_covariance
+        end
     end
 
     # CMA-ES under random selection: the step size neither collapses nor explodes,

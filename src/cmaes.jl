@@ -199,23 +199,18 @@ function update_state!(
     state.s = (1 - c_c) * state.s + (h_σ * sqrt(μ_eff * c_c * (2 - c_c))) * ȳ
     # perform rank-one update
     rank_1 = c_1 .* state.s * state.s'
-    # perform rank-μ update with the steps y = B * D * z
-    y_λ = B * D * z_λ
-    function weighted_outer(wi, zi, yi)
-        wi ≥ 0 && return wi * (yi * yi')
-        n = norm(B * zi)
-        # A zero step has no direction and contributes nothing to the active update.
-        iszero(n) && return zero(wi) * (yi * yi')
-        n² = n^2
-        scale = N / n²
-        if n² < floatmin(typeof(n)) || !isfinite(scale)
-            # Normalize the tiny step before transforming it and forming the outer product.
-            normalized = B * (D * (zi ./ n))
-            return (N * wi) * (normalized * normalized')
-        end
-        return scale * wi * (yi * yi')
+    # Normalize active steps in the orthonormal eigenbasis before applying D.
+    z_cov = copy(z_λ)
+    for (wi, zi) in zip(w, eachcol(z_cov))
+        wi < 0 || continue
+        scale = maximum(abs, zi)
+        iszero(scale) && continue
+        # Rescale first so the norm can be computed even for subnormal steps.
+        zi ./= scale
+        zi ./= norm(zi)
     end
-    rank_μ = c_μ * sum(weighted_outer(wi, zi, yi) for (wi, zi, yi) in zip(w, eachcol(z_λ), eachcol(y_λ)))
+    y_λ = B * D * z_cov
+    rank_μ = c_μ * sum((wi < 0 ? N * wi : wi) * (yi * yi') for (wi, yi) in zip(w, eachcol(y_λ)))
     # update covariance
     c1a = c_1 * (1 - (1 - h_σ) * c_c * (2 - c_c))
     state.C .= (1 - c1a - c_μ * sum(w)) .* state.C + rank_1 + rank_μ
