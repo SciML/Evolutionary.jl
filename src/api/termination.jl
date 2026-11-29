@@ -133,6 +133,24 @@ end
 
 
 """
+    Never()
+
+Disable metric-based convergence by including `Never()` in the optimizer's metrics.
+
+`Never()` takes precedence over all other metrics and the `abstol` and `reltol`
+options. Iteration and time limits, callbacks, and state-based termination still apply.
+`diff(Never())` and `tolerance(Never())` both return `NaN` because neither
+quantity is defined for this metric.
+"""
+struct Never <: ConvergenceMetric end
+description(::Never) = "metric-based convergence disabled"
+assess!(::Never, ::AbstractOptimizerState) = false
+converged(::Never) = false
+diff(::Never) = NaN
+tolerance(::Never) = NaN
+
+
+"""
     spread(S,R)
 
 Returns a diversity metric of a population of set `S` to the reference set `R`.
@@ -157,5 +175,16 @@ end
 # Convergence Assessment #
 ##########################
 
+# Keep custom metrics caller-visible and give each solve its own built-in metric state.
+copy_metric(m::ConvergenceMetric) = m
+copy_metric(m::AbsDiff) = AbsDiff(m.tol, m.Δ, m.value)
+copy_metric(m::RelDiff) = RelDiff(m.tol, m.Δ, m.value)
+copy_metric(m::GD) = GD(m.tol, m.Δ, copy(m.value), m.inverted)
+
+has_never_metric(metrics) = any(m -> m isa Never, metrics)
+
 assess_convergence(state::AbstractOptimizerState, method) =
-    any(assess!(cm, state) for cm in metrics(method))
+    assess_convergence(state, metrics(method))
+
+assess_convergence(state::AbstractOptimizerState, run_metrics::AbstractVector) =
+    any(assess!(cm, state) for cm in run_metrics)

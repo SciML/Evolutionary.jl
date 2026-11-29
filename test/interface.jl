@@ -213,5 +213,109 @@ include("types.jl")
     @test length(res.metrics) == 2
     @test res.metrics[1].tol == 1.0e-3
     @test res.metrics[2].tol == 1.0e-4
+    @test length(mthd.metrics) == 1
+    @test mthd.metrics[1].tol == 1.0e-10
+    @test isinf(Evolutionary.diff(mthd.metrics[1]))
+    @test occursin(Evolutionary.description(res.metrics[1]), sprint(show, res))
 
+end
+
+@testset "Never convergence" begin
+    objective(x) = 1.0
+    x0 = [0.0]
+
+    @testset "Relative tolerance and reuse" begin
+        never = Evolutionary.Never()
+        method = GA(populationSize = 4, metrics = [never])
+        for reltol in (1.0e-3, Inf)
+            opts = Evolutionary.Options(iterations = 4, reltol = reltol, successive_f_tol = 0)
+            result = Evolutionary.optimize(objective, x0, method, opts)
+            @test Evolutionary.iterations(result) == 4
+            @test !Evolutionary.converged(result)
+            @test method.metrics == [never]
+        end
+    end
+
+    abs_metric = Evolutionary.AbsDiff()
+    @testset "Finite tolerances with $label" for (label, configured) in (
+            ("Never", [Evolutionary.Never()]),
+            ("mixed metrics", ConvergenceMetric[Evolutionary.Never(), abs_metric]),
+        )
+        method = GA(populationSize = 4, metrics = configured)
+        original_metrics = copy(method.metrics)
+        for cap in (4, 5)
+            opts = Evolutionary.Options(iterations = cap, abstol = 1.0e-3, reltol = 1.0e-3, successive_f_tol = 0)
+            result = Evolutionary.optimize(objective, x0, method, opts)
+            @test Evolutionary.iterations(result) == cap
+            @test !Evolutionary.converged(result)
+            @test method.metrics == original_metrics
+            @test length(result.metrics) == length(original_metrics)
+        end
+    end
+    @test Evolutionary.tolerance(abs_metric) == 1.0e-12
+    @test isinf(Evolutionary.diff(abs_metric))
+
+    @testset "Independent stopping conditions" begin
+        method = GA(populationSize = 4, metrics = [Evolutionary.Never()])
+        opts = Evolutionary.Options(iterations = 4, callback = state -> state.iteration == 1)
+        result = Evolutionary.optimize(objective, x0, method, opts)
+        @test Evolutionary.iterations(result) == 1
+        @test !Evolutionary.converged(result)
+
+        function slow_objective(x)
+            sleep(0.01)
+            return objective(x)
+        end
+        opts = Evolutionary.Options(iterations = 4, time_limit = 0.001)
+        result = Evolutionary.optimize(slow_objective, x0, method, opts)
+        @test Evolutionary.iterations(result) == 1
+        @test !Evolutionary.converged(result)
+    end
+
+    @testset "Metric accessors and result display" begin
+        never = Evolutionary.Never()
+        @test isnan(Evolutionary.diff(never))
+        @test isnan(Evolutionary.tolerance(never))
+        @test !Evolutionary.converged(never)
+
+        satisfied = Evolutionary.AbsDiff(1.0, 0.0, 1.0)
+        @test Evolutionary.converged(satisfied)
+        for configured in ([never], ConvergenceMetric[satisfied, never])
+            method = GA(populationSize = 4, metrics = configured)
+            opts = Evolutionary.Options(iterations = 1, successive_f_tol = 0)
+            result = Evolutionary.optimize(objective, x0, method, opts)
+            output = sprint(show, result)
+            @test occursin("Metric-based convergence was disabled", output)
+            @test !occursin("Convergence measures", output)
+            @test !occursin(Evolutionary.description(satisfied), output)
+        end
+    end
+end
+
+mutable struct ConfiguredConvergenceMetric <: ConvergenceMetric
+    config::Module
+    tol::Float64
+    Δ::Float64
+    history::Vector{Float64}
+end
+
+Evolutionary.description(::ConfiguredConvergenceMetric) = "Configured convergence metric"
+
+function Evolutionary.assess!(metric::ConfiguredConvergenceMetric, state::Evolutionary.AbstractOptimizerState)
+    metric.Δ = metric.config.abs(value(state))
+    push!(metric.history, metric.Δ)
+    return Evolutionary.converged(metric)
+end
+
+@testset "Caller-held convergence metric" begin
+    metric = ConfiguredConvergenceMetric(Base, 0.1, Inf, Float64[])
+    method = GA(populationSize = 4, metrics = [metric])
+    opts = Evolutionary.Options(iterations = 2, abstol = 1.0e-3)
+    result = Evolutionary.optimize(_ -> -1.0, [0.0], method, opts)
+
+    @test Evolutionary.iterations(result) == 2
+    @test !Evolutionary.converged(result)
+    @test only(result.metrics) === metric
+    @test metric.tol == opts.abstol
+    @test metric.history == [1.0, 1.0]
 end
