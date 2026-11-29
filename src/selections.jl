@@ -221,6 +221,18 @@ best(fitness::Vector{<:Real}, N::Int; kwargs...) = fill(last(findmin(fitness)), 
 
 
 # Utilities: selection
+function scaled_selection_draw(draw, scale)
+    r = draw * scale
+    # Keep a rounded draw inside the half-open cumulative range.
+    return r == scale ? prevfloat(r) : r
+end
+
+function scaled_selection_draw(draw, scale::BigFloat)
+    isone(scale) && return draw
+    # Compare with the exact product even at low BigFloat precision.
+    return Rational{BigInt}(draw) * Rational{BigInt}(scale)
+end
+
 function pselection(rng::AbstractRNG, prob::Vector{<:Real}, N::Int)
     selected = Vector{Int}(undef, N)
     isempty(selected) && return selected
@@ -231,9 +243,7 @@ function pselection(rng::AbstractRNG, prob::Vector{<:Real}, N::Int)
     scale = isfinite(total) && total > 0 ? total : 1
     for i in 1:N
         j = 1
-        r = rand(rng) * scale
-        # Multiplication can round to the upper endpoint at low precision.
-        r == scale && (r = prevfloat(r))
+        r = scaled_selection_draw(rand(rng), scale)
         while cp[j] <= r
             j += 1
         end

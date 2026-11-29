@@ -4,6 +4,12 @@ using Random
 using Statistics
 using StableRNGs
 
+struct FixedSelectionRNG <: AbstractRNG
+    draw::Float64
+end
+
+Random.rand(rng::FixedSelectionRNG) = rng.draw
+
 @testset "Selections" begin
 
     rng = StableRNG(42)
@@ -72,6 +78,17 @@ using StableRNGs
             setprecision(BigFloat, 8) do
                 selected = roulette(BigFloat[1, 2, 0], 10_000; rng = StableRNG(42))
                 @test all(in(1:2), selected)
+            end
+        end
+
+        @testset "Fixed roulette draws" begin
+            setprecision(BigFloat, 4) do
+                @test roulette(BigFloat[1, 1], 1; rng = FixedSelectionRNG(0.49)) == [1]
+
+                fitness = BigFloat[0, 1, 5, 1, 0]
+                @test roulette(fitness, 1; rng = FixedSelectionRNG(0.86)) == [3]
+                @test roulette(fitness, 1; rng = FixedSelectionRNG(0.0)) == [2]
+                @test roulette(fitness, 1; rng = FixedSelectionRNG(prevfloat(1.0))) == [4]
             end
         end
     end
