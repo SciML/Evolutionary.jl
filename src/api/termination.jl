@@ -132,9 +132,10 @@ function assess!(m::GD, state::AbstractOptimizerState)
 end
 
 """
-"Never converges" metric for single objective optimization.
+Disable metric-based convergence by including `Never()` in the optimizer's metrics.
 
-This allows one to force the optimization algorithm to run for a given number of iterations.
+`Never()` takes precedence over any other metric and the `abstol` and `reltol`
+options. Iteration and time limits, callbacks, and state-based termination still apply.
 """
 mutable struct Never <: ConvergenceMetric
 end
@@ -168,5 +169,8 @@ end
 ##########################
 
 assess_convergence(state::AbstractOptimizerState, method) =
-    any(assess!(cm, state) for cm in metrics(method))
+    assess_convergence(state, metrics(method))
+
+assess_convergence(state::AbstractOptimizerState, run_metrics::AbstractVector) =
+    any(assess!(cm, state) for cm in run_metrics)
 

@@ -195,5 +195,59 @@
     @test length(res.metrics) == 2
     @test res.metrics[1].tol == 1e-3
     @test res.metrics[2].tol == 1e-4
+    @test length(mthd.metrics) == 1
+    @test mthd.metrics[1].tol == 1.0e-10
 
+end
+
+@testset "Never convergence" begin
+    objective(x) = 1.0
+    x0 = [0.0]
+
+    @testset "Relative tolerance and reuse" begin
+        never = Evolutionary.Never()
+        method = GA(populationSize = 4, metrics = [never])
+        for reltol in (1.0e-3, Inf)
+            opts = Evolutionary.Options(iterations = 4, reltol = reltol, successive_f_tol = 0)
+            result = Evolutionary.optimize(objective, x0, method, opts)
+            @test Evolutionary.iterations(result) == 4
+            @test !Evolutionary.converged(result)
+            @test method.metrics == [never]
+        end
+    end
+
+    abs_metric = Evolutionary.AbsDiff()
+    @testset "Finite tolerances with $label" for (label, configured) in (
+            ("Never", [Evolutionary.Never()]),
+            ("mixed metrics", ConvergenceMetric[Evolutionary.Never(), abs_metric]),
+        )
+        method = GA(populationSize = 4, metrics = configured)
+        original_metrics = copy(method.metrics)
+        for cap in (4, 5)
+            opts = Evolutionary.Options(iterations = cap, abstol = 1.0e-3, reltol = 1.0e-3, successive_f_tol = 0)
+            result = Evolutionary.optimize(objective, x0, method, opts)
+            @test Evolutionary.iterations(result) == cap
+            @test !Evolutionary.converged(result)
+            @test method.metrics == original_metrics
+        end
+    end
+    @test Evolutionary.tolerance(abs_metric) == 1.0e-12
+    @test isinf(Evolutionary.diff(abs_metric))
+
+    @testset "Independent stopping conditions" begin
+        method = GA(populationSize = 4, metrics = [Evolutionary.Never()])
+        opts = Evolutionary.Options(iterations = 4, callback = state -> state.iteration == 1)
+        result = Evolutionary.optimize(objective, x0, method, opts)
+        @test Evolutionary.iterations(result) == 1
+        @test !Evolutionary.converged(result)
+
+        function slow_objective(x)
+            sleep(0.01)
+            return objective(x)
+        end
+        opts = Evolutionary.Options(iterations = 4, time_limit = 0.001)
+        result = Evolutionary.optimize(slow_objective, x0, method, opts)
+        @test Evolutionary.iterations(result) == 1
+        @test !Evolutionary.converged(result)
+    end
 end

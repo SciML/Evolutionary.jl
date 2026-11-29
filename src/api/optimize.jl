@@ -77,20 +77,22 @@ function optimize(objfun::D, constraints::C, method::M, population::AbstractArra
     converged, counter_tol = false, 0 # tolerance convergence
     is_moo = ismultiobjective(objfun)
 
-    # initialize convergence metrics
-    # use abstol as a tolerance value for metrics
-    if !isinf(options.abstol)
-        for m in method.metrics
-            m.tol = options.abstol
+    # Keep tolerance overrides and metric history local to this solve.
+    run_metrics = deepcopy(metrics(method))
+    check_convergence = !any(m -> m isa Never, run_metrics)
+    if check_convergence
+        if !isinf(options.abstol)
+            for m in run_metrics
+                m.tol = options.abstol
+            end
         end
-    end
-    # if reltol is set, try to add RelDiff metric
-    if !(isinf(options.reltol) || is_moo)
-        idx = findfirst(m->isa(m, RelDiff), method.metrics)
-        if idx === nothing
-            push!(method.metrics, RelDiff(options.reltol))
-        else
-            method.metrics[idx].tol = options.reltol
+        if !(isinf(options.reltol) || is_moo)
+            idx = findfirst(m -> m isa RelDiff, run_metrics)
+            if idx === nothing
+                push!(run_metrics, RelDiff(options.reltol))
+            else
+                run_metrics[idx].tol = options.reltol
+            end
         end
     end
 
@@ -105,7 +107,7 @@ function optimize(objfun::D, constraints::C, method::M, population::AbstractArra
         update_state!(objfun, constraints, state, population, method, options, iteration) && break
 
         # evaluate convergence
-        converged = assess_convergence(state, method)
+        converged = check_convergence && assess_convergence(state, run_metrics)
 
         # check convergence persistence
         counter_tol = converged ? counter_tol+1 : 0
@@ -136,7 +138,7 @@ function optimize(objfun::D, constraints::C, method::M, population::AbstractArra
         iteration,
         iteration == options.iterations,
         converged,
-        metrics(method),
+        run_metrics,
         tr,
         f_calls(objfun),
         options.time_limit,
