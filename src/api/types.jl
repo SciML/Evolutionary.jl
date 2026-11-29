@@ -104,8 +104,8 @@ const ConvergenceMetrics = Vector{ConvergenceMetric}
 # Options
 """
 There are following options available:
-- `abstol::Float64`: the absolute tolerance for an additional convergence check local to the solve
-- `reltol::Float64`: the relative tolerance for an additional single-objective convergence check local to the solve
+- `abstol::Float64`: the absolute tolerance used in the convergence test
+- `reltol::Float64`: the relative tolerance used in the convergence test
 - `successive_f_tol::Integer`: the additional number of the iterations of the optimization algorithm after the convergence test is satisfied (*default: 10*)
 - `iterations::Integer`: the total number of the iterations of the optimization algorithm (*default: 1000*)
 - `show_trace::Bool`: enable the trace information display during the optimization (*default: false*).
