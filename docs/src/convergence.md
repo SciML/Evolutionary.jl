@@ -15,6 +15,8 @@ a bit careful when using the output from the solvers. It is advised to include
 checks for convergence if the minimizer or minimum is used to carry out further
 calculations.
 
+The `abstol` and `reltol` options override metric tolerances for a single call to `optimize`.
+
 ## Convergence Metrics
 
 Use `Never()` to disable metric-based convergence and use an iteration limit or

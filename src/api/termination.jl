@@ -149,6 +149,24 @@ converged(::Never) = false
 diff(::Never) = NaN
 tolerance(::Never) = NaN
 
+# Custom metrics can hold noncopyable state, such as modules.
+struct ConvergenceMetricSnapshot{D, T} <: ConvergenceMetric
+    label::String
+    Δ::D
+    tol::T
+    satisfied::Bool
+end
+
+description(metric::ConvergenceMetricSnapshot) = metric.label
+converged(metric::ConvergenceMetricSnapshot) = metric.satisfied
+
+function snapshot_metric(metric::ConvergenceMetric)
+    difference, tol = deepcopy((diff(metric), tolerance(metric)))
+    return ConvergenceMetricSnapshot(String(description(metric)), difference, tol, converged(metric))
+end
+snapshot_metric(metric::Union{AbsDiff, RelDiff, GD}) = deepcopy(metric)
+snapshot_metric(metric::Never) = metric
+
 
 """
     spread(S,R)

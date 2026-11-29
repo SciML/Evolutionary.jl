@@ -95,24 +95,10 @@ function optimize(
     configured_metrics = metrics(method)
     saved_tolerances = Tuple{ConvergenceMetric, Any}[]
     added_relative = nothing
+    overrides_pending = has_never_metric(configured_metrics)
     try
-        if !isinf(options.abstol)
-            for metric in configured_metrics
-                metric isa Never && continue
-                push!(saved_tolerances, (metric, metric.tol))
-                metric.tol = options.abstol
-            end
-        end
-        if !(isinf(options.reltol) || is_moo)
-            idx = findfirst(m -> m isa RelDiff, configured_metrics)
-            if idx === nothing
-                added_relative = RelDiff(options.reltol)
-                push!(configured_metrics, added_relative)
-            else
-                metric = configured_metrics[idx]
-                push!(saved_tolerances, (metric, metric.tol))
-                metric.tol = options.reltol
-            end
+        if !overrides_pending
+            added_relative = apply_tolerance_overrides!(configured_metrics, saved_tolerances, options, is_moo)
         end
 
         options.show_trace && print_header(method)
@@ -126,7 +112,16 @@ function optimize(
             update_state!(objfun, constraints, state, population, method, options, iteration) && break
 
             # evaluate convergence
-            converged = !has_never_metric(metrics(method)) && assess_convergence(state, method)
+            active_metrics = metrics(method)
+            converged = false
+            if !has_never_metric(active_metrics)
+                if overrides_pending
+                    configured_metrics = active_metrics
+                    added_relative = apply_tolerance_overrides!(configured_metrics, saved_tolerances, options, is_moo)
+                    overrides_pending = false
+                end
+                converged = assess_convergence(state, method)
+            end
 
             # check convergence persistence
             counter_tol = converged ? counter_tol + 1 : 0
@@ -155,11 +150,7 @@ function optimize(
 
         after_while!(objfun, state, method, options)
 
-        result_metrics = metrics(method)
-        if added_relative !== nothing && result_metrics === configured_metrics && !has_never_metric(result_metrics)
-            # Retain the solve's relative measurement when removing it from the optimizer.
-            result_metrics = copy(result_metrics)
-        end
+        result_metrics = ConvergenceMetric[snapshot_metric(metric) for metric in metrics(method)]
         return EvolutionaryOptimizationResults(
             method,
             minimizer(state),
@@ -183,6 +174,27 @@ function optimize(
             filter!(metric -> metric !== added_relative, configured_metrics)
         end
     end
+end
+
+function apply_tolerance_overrides!(configured_metrics, saved_tolerances, options, is_moo)
+    if !isinf(options.abstol)
+        for metric in configured_metrics
+            push!(saved_tolerances, (metric, metric.tol))
+            metric.tol = options.abstol
+        end
+    end
+    if !(isinf(options.reltol) || is_moo)
+        idx = findfirst(m -> m isa RelDiff, configured_metrics)
+        if idx === nothing
+            metric = RelDiff(options.reltol)
+            push!(configured_metrics, metric)
+            return metric
+        end
+        metric = configured_metrics[idx]
+        push!(saved_tolerances, (metric, metric.tol))
+        metric.tol = options.reltol
+    end
+    return nothing
 end
 
 after_while!(objfun, state, method, options) = nothing
