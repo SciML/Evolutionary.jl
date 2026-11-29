@@ -1,4 +1,5 @@
 using Evolutionary
+using LinearAlgebra: eigen, Symmetric
 using Test
 using Random
 using StableRNGs
@@ -195,6 +196,20 @@ using StableRNGs
         @test state.C[1, 1] == δ
     end
 
+    @testset "CMA-ES preserves amplified repaired components" begin
+        m = CMAES(lambda = 2, weights = [1.0, -1.0], c_mu = 1.0, c_1 = 0.0, c_c = 0.2, c_sigma = 0.2)
+        opts = Evolutionary.Options(rng = StableRNG(42))
+        population = [zeros(2)]
+        objfun = Evolutionary.EvolutionaryObjective(x -> sum(abs2, x), first(population))
+        state = Evolutionary.initial_state(m, opts, objfun, population)
+        state.C .= [2.0^1000 0.0; 0.0 1.0]
+        fixed = [2.0^-575, 1.0]
+        constraints = BoxConstraints(fixed, fixed)
+
+        @test !Evolutionary.update_state!(objfun, constraints, state, population, m, opts, 1)
+        @test state.C[1, 2] == state.C[2, 1] == 2.0^-574
+    end
+
     @testset "CMA-ES large negative weight" begin
         m = CMAES(lambda = 2, weights = [1.0, -1.0e308], c_mu = 1.0e-309, c_1 = 0.1, c_c = 0.2, c_sigma = 0.2)
         opts = Evolutionary.Options(iterations = 2, rng = StableRNG(42))
@@ -205,9 +220,25 @@ using StableRNGs
         population = [zeros(2)]
         objfun = Evolutionary.EvolutionaryObjective(x -> sum(abs2, x), first(population))
         state = Evolutionary.initial_state(m, opts, objfun, population)
+
+        # For the first update C is the identity and both paths start at zero.
+        basis = eigen(Symmetric(state.C)).vectors
+        draws = BigFloat.(basis * randn!(copy(opts.rng), similar(state.z)))
+        best, worst = eachcol(draws[:, sortperm(vec(sum(abs2, draws; dims = 1)))])
+        w_best, w_worst = BigFloat.(state.wᵢ)
+        c_1, c_c, c_μ = BigFloat.((state.c_1, state.c_c, state.c_μ))
+        path_rate = c_c * (2 - c_c)
+        h_σ = sum(abs2, best) / 2 < 2 + 4 // 3
+        decay = 1 - c_1 * (1 - (1 - h_σ) * path_rate) - c_μ * (w_best + w_worst)
+        expected = decay .* [1 0; 0 1] +
+            (c_1 * h_σ * path_rate + c_μ * w_best) .* (best * best') +
+            (2 * c_μ * w_worst / sum(abs2, worst)) .* (worst * worst')
         for itr in 1:2
             @test !Evolutionary.update_state!(objfun, Evolutionary.NoConstraints(), state, population, m, opts, itr)
             @test all(isfinite, state.C)
+            if itr == 1
+                @test state.C ≈ Float64.(expected)
+            end
         end
     end
 

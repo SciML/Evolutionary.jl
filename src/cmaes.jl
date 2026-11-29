@@ -199,18 +199,23 @@ function update_state!(
     state.s = (1 - c_c) * state.s + (h_σ * sqrt(μ_eff * c_c * (2 - c_c))) * ȳ
     # perform rank-one update
     rank_1 = c_1 .* state.s * state.s'
-    # Normalize active steps in the orthonormal eigenbasis before applying D.
-    z_cov = copy(z_λ)
-    for (wi, zi) in zip(w, eachcol(z_cov))
+    # Apply D before normalizing so it can amplify tiny whitened components.
+    z_cov = D * z_λ
+    for (wi, zi, di) in zip(w, eachcol(z_λ), eachcol(z_cov))
         wi < 0 || continue
-        scale = maximum(abs, zi)
-        iszero(scale) && continue
-        # Rescale first so the norm can be computed even for subnormal steps.
-        zi ./= scale
-        zi ./= norm(zi)
+        transformed_scale = maximum(abs, di)
+        iszero(transformed_scale) && continue
+        whitened_scale = maximum(abs, zi)
+        scaled_norm = norm(zi ./ whitened_scale)
+        if transformed_scale > 1 && any(d -> 0 < abs(d) < transformed_scale * floatmin(T), di)
+            # Cancel the max-abs factors if their application would lose a component.
+            di ./= whitened_scale * scaled_norm
+        else
+            di ./= transformed_scale
+            di .*= (transformed_scale / whitened_scale) / scaled_norm
+        end
     end
-    BD = B * D
-    y_λ = BD * z_cov
+    y_λ = B * z_cov
     weight_limit = floatmax(T) / N
     min_step = sqrt(floatmin(T))
     max_step = sqrt(weight_limit / max(one(T), -last(w)))
@@ -222,13 +227,13 @@ function update_state!(
         # Split the magnitude across the two factors of the outer product.
         # Keep the learning rate and weight separate until taking their roots.
         rate = sqrt(abs(c_μ))
-        dimension = sqrt(T(N))
-        sum(zip(w, eachcol(z_cov), eachcol(y_λ))) do (wi, zi, yi)
+        sum(zip(w, eachcol(z_cov), eachcol(y_λ))) do (wi, di, yi)
             scale = rate * sqrt(abs(wi))
-            wi < 0 && (scale *= dimension)
             # Boost before the transform and damp after it to preserve tiny steps.
-            step = scale > 1 ? BD * (scale .* zi) : scale .* yi
-            return (sign(c_μ) * sign(wi)) * (step * step')
+            step = scale > 1 ? B * (scale .* di) : scale .* yi
+            # Apply N to one factor to avoid rounding it through sqrt(N).
+            outer = wi < 0 ? Symmetric((N .* step) * step') : step * step'
+            return (sign(c_μ) * sign(wi)) * outer
         end
     end
     # update covariance
