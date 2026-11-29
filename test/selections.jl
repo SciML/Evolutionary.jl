@@ -10,9 +10,20 @@ end
 
 Random.rand(rng::FixedSelectionRNG) = rng.draw
 
-function exact_roulette_index(weights, draw)
-    total = sum(weights)
-    return findfirst(i -> draw < (sum(@view weights[1:i]) // total), eachindex(weights))
+function master_roulette(fitness, N; rng)
+    absf = abs.(fitness)
+    prob = absf ./ sum(absf)
+    cp = cumsum(prob)
+    selected = Vector{Int}(undef, N)
+    for i in 1:N
+        j = 1
+        r = rand(rng)
+        while cp[j] < r
+            j += 1
+        end
+        selected[i] = j
+    end
+    return selected
 end
 
 @testset "Selections" begin
@@ -81,25 +92,47 @@ end
             frequencies = [count(==(i), selected) / length(selected) for i in eachindex(fitness)]
             expected = Float64.(fitness) ./ sum(fitness)
             @test maximum(abs, frequencies - expected) < 0.01
-            @test roulette(fill(Float16(100), 700), 1; rng = FixedSelectionRNG(0.25)) == [176]
+
+            overflowing = fill(Float16(100), 700)
+            fixed_rng = FixedSelectionRNG(0.25)
+            @test roulette(overflowing, 1; rng = fixed_rng) == master_roulette(Float64.(overflowing), 1; rng = fixed_rng)
         end
 
         @testset "Rounded roulette endpoint" begin
-            setprecision(BigFloat, 8) do
-                selected = roulette(BigFloat[1, 2, 0], 10_000; rng = StableRNG(42))
-                @test all(in(1:2), selected)
+            for fitness in (Float16.(1:5), [Float16.(1:5); Float16(0)])
+                final_weight = last(cumsum(fitness ./ sum(fitness)))
+                draw = prevfloat(1.0)
+                @test draw > final_weight
+                @test roulette(fitness, 1; rng = FixedSelectionRNG(draw)) == [5]
+                tied_rng = FixedSelectionRNG(Float64(final_weight))
+                @test roulette(fitness, 1; rng = tied_rng) == master_roulette(fitness, 1; rng = tied_rng)
             end
+            @test roulette(Float64[], 0; rng = FixedSelectionRNG(0.5)) == Int[]
         end
 
-        @testset "Fixed roulette draws" begin
+        @testset "Master roulette compatibility" begin
+            for (fitness, draw, expected) in ((ones(9), 0.33333333333333326, 3), ([0.0, 1.0, 0.0], 0.0, 1), ([1.0, 0.0, 1.0], 0.5, 1))
+                fixed_rng = FixedSelectionRNG(draw)
+                reference = master_roulette(fitness, 1; rng = fixed_rng)
+                @test reference == [expected]
+                @test roulette(fitness, 1; rng = fixed_rng) == reference
+            end
+
             setprecision(BigFloat, 4) do
-                weights_with_zeros = [0, 1, 5, 1, 0]
-                cases = (([1, 1], 0.49), (weights_with_zeros, 0.86), (weights_with_zeros, 0.0), (weights_with_zeros, prevfloat(1.0)))
+                weights_with_zeros = BigFloat[0, 1, 5, 1, 0]
+                cases = ((BigFloat[1, 1], 0.49), (Real[BigFloat(1), BigFloat(1)], 0.49), (weights_with_zeros, 0.86), (weights_with_zeros, 0.0))
                 for (weights, draw) in cases
-                    expected = exact_roulette_index(weights, draw)
-                    @test roulette(BigFloat.(weights), 1; rng = FixedSelectionRNG(draw)) == [expected]
+                    fixed_rng = FixedSelectionRNG(draw)
+                    @test roulette(weights, 1; rng = fixed_rng) == master_roulette(weights, 1; rng = fixed_rng)
                 end
             end
+
+            weights = [BigFloat(1), ldexp(BigFloat(1), -10_000_000)]
+            fixed_rng = FixedSelectionRNG(0.49)
+            @test roulette(weights, 7; rng = fixed_rng) == master_roulette(weights, 7; rng = fixed_rng)
+            master_bytes = @allocated master_roulette(weights, 7; rng = fixed_rng)
+            bytes = @allocated roulette(weights, 7; rng = fixed_rng)
+            @test bytes <= 2 * master_bytes
         end
     end
 
