@@ -25,7 +25,14 @@ function ranklinear(sp::Real)
             rng::AbstractRNG = default_rng()
         )
         λ = length(fitness)
-        λ == 1 && return fill(1, N)
+        if λ == 1
+            selected = fill(1, N)
+            # Preserve one RNG draw per selection.
+            for _ in eachindex(selected)
+                rand(rng)
+            end
+            return selected
+        end
         ranks = invperm(sortperm(fitness))
         prob = Vector{Float64}(undef, λ)
         for i in 1:λ
@@ -78,9 +85,54 @@ function roulette(
         fitness::Vector{<:Real}, N::Int;
         rng::AbstractRNG = default_rng()
     )
+    return pselection(rng, roulette_weights(fitness), N)
+end
+
+function roulette_weights(fitness)
     absf = abs.(fitness)
-    prob = absf ./ sum(absf)
-    return pselection(rng, prob, N)
+    return absf ./ sum(absf)
+end
+
+roulette_weights(fitness::Vector{Float16}) = roulette_weights(Float64.(fitness))
+
+function roulette_weights(fitness::Vector{BigFloat})
+    if all(isfinite, fitness) && any(!iszero, fitness)
+        return integer_roulette_weights(fitness)
+    end
+    absf = abs.(fitness)
+    return absf ./ sum(absf)
+end
+
+function integer_roulette_weights(fitness::Vector{BigFloat})
+    parts = integer_roulette_part.(fitness)
+    # Align the stored significands to a common exponent without rounding.
+    min_exponent = minimum(exponent + trailing_zeros(significand) for (significand, exponent) in parts if !iszero(significand))
+    return [significand << (exponent - min_exponent) for (significand, exponent) in parts]
+end
+
+function integer_roulette_part(weight::BigFloat)
+    bits = precision(weight)
+    if bits <= precision(BigFloat) || iszero(weight)
+        fraction, power = frexp(weight)
+        return abs(BigInt(ldexp(fraction, bits))), power - bits
+    end
+
+    # Recover higher-precision stored bits without changing the precision context.
+    shift = exponent(weight) + 1 - bits
+    negative = signbit(weight)
+    unit = (BigInt(negative ? -1 : 1) << max(shift, 0)) // (BigInt(1) << max(-shift, 0))
+    lower = BigInt(1) << (bits - 1)
+    upper = lower << 1
+    while upper - lower > 1
+        middle = (lower + upper) >> 1
+        candidate = middle * unit
+        if negative ? candidate >= weight : candidate <= weight
+            lower = middle
+        else
+            upper = middle
+        end
+    end
+    return lower, shift
 end
 
 """
@@ -227,27 +279,31 @@ function scaled_selection_draw(draw, scale)
     return r == scale ? prevfloat(r) : r
 end
 
-function scaled_selection_draw(draw, scale::BigFloat)
-    isone(scale) && return draw
-    # Compare with the exact product even at low BigFloat precision.
-    return Rational{BigInt}(draw) * Rational{BigInt}(scale)
+scaled_selection_draw(draw, scale::Rational{BigInt}) = Rational{BigInt}(draw) * scale
+
+function scaled_selection_draw(draw::Float64, scale::BigInt)
+    fraction, exponent = frexp(draw)
+    bits = precision(draw)
+    significand = Int64(ldexp(fraction, bits))
+    # Flooring the exact product preserves every comparison with an integer cutoff.
+    return (significand * scale) << (exponent - bits)
 end
 
-function pselection(rng::AbstractRNG, prob::Vector{<:Real}, N::Int)
+scaled_selection_draw(draw, scale::BigInt) = floor(BigInt, Rational{BigInt}(draw) * scale)
+
+function pselection(rng::AbstractRNG, weights::Vector{<:Real}, N::Int)
     selected = Vector{Int}(undef, N)
     isempty(selected) && return selected
 
-    cp = cumsum(prob)
+    cp = cumsum(weights)
     total = last(cp)
     # Inverse roulette uses the first NaN cumulative entry when a fitness is zero.
     scale = isfinite(total) && total > 0 ? total : 1
     for i in 1:N
-        j = 1
         r = scaled_selection_draw(rand(rng), scale)
-        while cp[j] <= r
-            j += 1
-        end
-        selected[i] = j
+        index = searchsortedlast(cp, r) + 1
+        checkbounds(cp, index)
+        selected[i] = index
     end
     return selected
 end

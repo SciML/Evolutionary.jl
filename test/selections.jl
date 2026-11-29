@@ -10,6 +10,11 @@ end
 
 Random.rand(rng::FixedSelectionRNG) = rng.draw
 
+function exact_roulette_index(weights, draw)
+    total = sum(weights)
+    return findfirst(i -> draw < (sum(@view weights[1:i]) // total), eachindex(weights))
+end
+
 @testset "Selections" begin
 
     rng = StableRNG(42)
@@ -61,7 +66,11 @@ Random.rand(rng::FixedSelectionRNG) = rng.draw
         @testset "Singleton linear rank" begin
             rng = StableRNG(42)
             @test ranklinear(1.5)([4], 3; rng = rng) == [1, 1, 1]
-            @test rand(rng) == rand(StableRNG(42))
+            reference = StableRNG(42)
+            for _ in 1:3
+                rand(reference)
+            end
+            @test rand(rng) == rand(reference)
         end
 
         @testset "Float16 roulette" begin
@@ -72,6 +81,7 @@ Random.rand(rng::FixedSelectionRNG) = rng.draw
             frequencies = [count(==(i), selected) / length(selected) for i in eachindex(fitness)]
             expected = Float64.(fitness) ./ sum(fitness)
             @test maximum(abs, frequencies - expected) < 0.01
+            @test roulette(fill(Float16(100), 700), 1; rng = FixedSelectionRNG(0.25)) == [176]
         end
 
         @testset "Rounded roulette endpoint" begin
@@ -83,12 +93,12 @@ Random.rand(rng::FixedSelectionRNG) = rng.draw
 
         @testset "Fixed roulette draws" begin
             setprecision(BigFloat, 4) do
-                @test roulette(BigFloat[1, 1], 1; rng = FixedSelectionRNG(0.49)) == [1]
-
-                fitness = BigFloat[0, 1, 5, 1, 0]
-                @test roulette(fitness, 1; rng = FixedSelectionRNG(0.86)) == [3]
-                @test roulette(fitness, 1; rng = FixedSelectionRNG(0.0)) == [2]
-                @test roulette(fitness, 1; rng = FixedSelectionRNG(prevfloat(1.0))) == [4]
+                weights_with_zeros = [0, 1, 5, 1, 0]
+                cases = (([1, 1], 0.49), (weights_with_zeros, 0.86), (weights_with_zeros, 0.0), (weights_with_zeros, prevfloat(1.0)))
+                for (weights, draw) in cases
+                    expected = exact_roulette_index(weights, draw)
+                    @test roulette(BigFloat.(weights), 1; rng = FixedSelectionRNG(draw)) == [expected]
+                end
             end
         end
     end
