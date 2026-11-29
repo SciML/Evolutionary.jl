@@ -201,9 +201,21 @@ function update_state!(
     rank_1 = c_1 .* state.s * state.s'
     # perform rank-μ update with the steps y = B * D * z
     y_λ = B * D * z_λ
-    # a zero step has no direction and contributes nothing to the active update
-    active(zi) = (n = norm(B * zi); iszero(n) ? zero(n) : N / n^2)
-    rank_μ = c_μ * sum((w ≥ 0 ? 1 : active(zi)) * w * (yi * yi') for (w, zi, yi) in zip(w, eachcol(z_λ), eachcol(y_λ)))
+    function weighted_outer(wi, zi, yi)
+        wi ≥ 0 && return wi * (yi * yi')
+        n = norm(B * zi)
+        # A zero step has no direction and contributes nothing to the active update.
+        iszero(n) && return zero(wi) * (yi * yi')
+        n² = n^2
+        scale = N / n²
+        if n² < floatmin(typeof(n)) || !isfinite(scale)
+            # Normalize the tiny step before transforming it and forming the outer product.
+            normalized = B * (D * (zi ./ n))
+            return (N * wi) * (normalized * normalized')
+        end
+        return scale * wi * (yi * yi')
+    end
+    rank_μ = c_μ * sum(weighted_outer(wi, zi, yi) for (wi, zi, yi) in zip(w, eachcol(z_λ), eachcol(y_λ)))
     # update covariance
     c1a = c_1 * (1 - (1 - h_σ) * c_c * (2 - c_c))
     state.C .= (1 - c1a - c_μ * sum(w)) .* state.C + rank_1 + rank_μ

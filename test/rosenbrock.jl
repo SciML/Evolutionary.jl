@@ -113,6 +113,30 @@ using StableRNGs
         @test all(isfinite, state.C)
     end
 
+    @testset "CMA-ES tiny nonzero repairs ($upper)" for upper in (1.0e-200, 1.0f-25)
+        T = typeof(upper)
+        initial = zeros(T, 1)
+        constraints = BoxConstraints(zero(T), upper, 1)
+        m = CMAES()
+        opts = Evolutionary.Options(rng = StableRNG(42))
+        objfun = Evolutionary.EvolutionaryObjective(x -> x[1], initial)
+        population = [copy(initial) for _ in 1:m.μ]
+        state = Evolutionary.initial_state(m, opts, objfun, population)
+        repaired_step = upper / state.σ
+
+        @test !Evolutionary.update_state!(objfun, constraints, state, population, m, opts, 1)
+        @test extrema(abs, state.z) == (zero(T), repaired_step)
+        @test isfinite(only(state.C))
+
+        # In one dimension each nonzero negative-weight step contributes its full
+        # weight. Exact zero steps sort first, and the positive updates underflow.
+        first_active = max(m.μ, count(iszero, state.z)) + 1
+        expected = 1 - state.c_1 - state.c_μ * sum(state.wᵢ) +
+            state.c_μ * sum(state.wᵢ[first_active:end])
+        @test only(state.C) ≈ expected
+        @test !Evolutionary.update_state!(objfun, constraints, state, population, m, opts, 2)
+    end
+
     # CMA-ES under random selection: the step size neither collapses nor explodes,
     # and the covariance matrix stays symmetric
     Random.seed!(rng, 42)
