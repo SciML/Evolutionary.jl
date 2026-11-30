@@ -4,6 +4,12 @@ using Random
 using Statistics
 using StableRNGs
 
+struct FixedRankRNG <: AbstractRNG
+    draw::Float64
+end
+
+Random.rand(rng::FixedRankRNG) = rng.draw
+
 @testset "Selections" begin
 
     rng = StableRNG(42)
@@ -61,6 +67,36 @@ using StableRNGs
             end
             @test rand(rng) == rand(reference)
             @test ranklinear(3 // 2)([4], 1; rng = StableRNG(42)) == [1]
+        end
+
+        @testset "Rank draw boundaries" begin
+            upper = FixedRankRNG(prevfloat(1.0))
+            @test ranklinear(2.0)([2, 1, 6, 7, 8, 5, 4, 3], 1; rng = upper) == [8]
+            @test ranklinear(1.5)([9, 8, 1, 5, 3, 6, 7, 2, 4], 1; rng = upper) == [9]
+            @test ranklinear(2)([1, 2], 1; rng = FixedRankRNG(0.0)) == [2]
+            @test ranklinear(2)([1, 2], 1; rng = FixedRankRNG(-0.0)) == [2]
+        end
+
+        @testset "Shuffled rank draw boundaries" begin
+            rng = StableRNG(42)
+            populations = [shuffle(rng, collect(1:n)) for n in (2, 3, 8, 9, 16, 33, 101) for _ in 1:32]
+            for pressure in (1.5, 2.0), draw in (0.0, prevfloat(1.0))
+                select = ranklinear(pressure)
+                @test all(populations) do fitness
+                    index = only(select(fitness, 1; rng = FixedRankRNG(draw)))
+                    return index in eachindex(fitness) && (pressure < 2 || fitness[index] > 1)
+                end
+            end
+        end
+
+        @testset "Rank RNG advancement" begin
+            rng = StableRNG(42)
+            reference = StableRNG(42)
+            ranklinear(2.0)([4, 1, 3, 2, 5], 5; rng = rng)
+            for _ in 1:5
+                rand(reference)
+            end
+            @test rand(rng) == rand(reference)
         end
     end
 

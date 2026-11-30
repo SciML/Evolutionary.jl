@@ -14,7 +14,8 @@ Consider ``M`` the number of individuals in the population, ``P`` the position o
 
 Linear ranking allows values of selective pressure in [1.0, 2.0].
 Larger fitness values rank higher and receive greater selection weight when `sp > 1`.
-Choose a selector suited to your objective.
+[`GA`](@ref) passes its minimization objective values directly to the selector.
+To favor smaller objective values, use [`tournament`](@ref) or pass negated objective values to `ranklinear`.
 
 # References
 
@@ -35,11 +36,23 @@ function ranklinear(sp::Real)
             end
             return selected
         end
-        prob = Vector{Float64}(undef, λ)
+        weights = Vector{Float64}(undef, λ)
         for (rank, index) in enumerate(sortperm(fitness))
-            prob[index] = (2 - sp + 2 * (sp - 1) * (rank - 1) / (λ - 1)) / λ
+            weights[index] = (2 - sp + 2 * (sp - 1) * (rank - 1) / (λ - 1)) / λ
         end
-        return pselection(rng, prob, N)
+        last_positive = findlast(>(0), weights)
+        last_positive === nothing && return pselection(rng, weights, N)
+
+        cumulative = accumulate(+, weights)
+        total = last(cumulative)
+        selected = Vector{Int}(undef, N)
+        for i in eachindex(selected)
+            draw = rand(rng) * total
+            index = searchsortedlast(cumulative, draw; lt = (<)) + 1
+            # A scaled draw can round up to the total.
+            selected[i] = min(index, last_positive)
+        end
+        return selected
     end
     return rank
 end
