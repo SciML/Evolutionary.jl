@@ -13,6 +13,8 @@ Consider ``M`` the number of individuals in the population, ``P`` the position o
 ``Fitness(P) = 2 - SP + \\frac{2(SP - 1)(P - 1)}{(M - 1)}``
 
 Linear ranking allows values of selective pressure in [1.0, 2.0].
+Larger fitness values rank higher and receive greater selection weight when `sp > 1`.
+Choose a selector suited to your objective.
 
 # References
 
@@ -85,12 +87,8 @@ function roulette(
         rng::AbstractRNG = default_rng()
     )
     absf = abs.(fitness)
-    total = sum(absf)
-    if total isa Float16 && isinf(total) && all(isfinite, absf)
-        wide_absf = Float64.(absf)
-        return pselection(rng, wide_absf ./ sum(wide_absf), N, fitness)
-    end
-    return pselection(rng, absf ./ total, N, fitness)
+    prob = absf ./ sum(absf)
+    return pselection(rng, prob, N)
 end
 
 """
@@ -120,7 +118,7 @@ function sus(fitness::Vector{<:Real}, N::Int; rng::AbstractRNG = default_rng())
     P = F / N
     start = P * rand(rng)
     pointers = [start + P * i for i in 0:(N - 1)]
-    selected = Vector{Int}(undef, N)
+    selected = Array{Int}(undef, N)
     i = c = 1
     for P in pointers
         while sum(abs, fitness[1:i]) < P
@@ -164,7 +162,7 @@ function tournament(groupSize::Int; select = argmin)
             fitness::AbstractVecOrMat{<:Real}, N::Int;
             rng::AbstractRNG = default_rng()
         )
-        selection = Vector{Int}(undef, N)
+        selection = fill(0, N)
         sFitness = size(fitness)
         d, nFitness = length(sFitness) == 1 ? (1, sFitness[1]) : sFitness
         tour = randperm(rng, nFitness)
@@ -231,70 +229,20 @@ best(fitness::Vector{<:Real}, N::Int; kwargs...) = fill(last(findmin(fitness)), 
 
 
 # Utilities: selection
-function pselection(rng::AbstractRNG, prob::Vector{<:Real}, N::Int, fitness = nothing)
-    N == 0 && return Int[]
+function pselection(rng::AbstractRNG, prob::Vector{<:Real}, N::Int)
     cp = cumsum(prob)
-    selected = Vector{Int}(undef, N)
-    n = length(cp)
-    precise_cp = nothing
+    selected = Array{Int}(undef, N)
     for i in 1:N
         j = 1
         r = rand(rng)
-        while j <= n && (@inbounds cp[j]) < r
+        while cp[j] < r
             j += 1
-        end
-        if j > n
-            # Reuse the same draw against the original weights after an overrun.
-            if fitness !== nothing && n > 0
-                precise_cp === nothing && (precise_cp = precise_roulette_cumsum(fitness))
-                precise_draw = precise_cp isa Vector{Float64} ? Float64(r) : roulette_rational(r)
-                j = something(findfirst(>(precise_draw * last(precise_cp)), precise_cp), j)
-            end
-            if j > n
-                last_positive = fitness === nothing ? findlast(>(0), prob) : findlast(w -> abs(w) > 0, fitness)
-                last_positive === nothing && throw(BoundsError(cp, j))
-                j = last_positive
-            end
         end
         selected[i] = j
     end
     return selected
 end
 pselection(prob, N::Int) = pselection(default_rng(), prob, N)
-
-function precise_roulette_cumsum(fitness)
-    if all(w -> w isa Union{Float16, Float32}, fitness)
-        return cumsum(abs.(Float64.(fitness)))
-    end
-    return cumsum(abs.(roulette_rational.(fitness)))
-end
-
-roulette_rational(value) = Rational{BigInt}(value)
-roulette_rational(value::AbstractIrrational) = roulette_rational(BigFloat(value; precision = 256))
-
-function roulette_rational(value::BigFloat)
-    bits = precision(value)
-    if bits <= precision(BigFloat) || iszero(value) || !isfinite(value)
-        return Rational{BigInt}(value)
-    end
-
-    # Recover the stored significand without changing Julia's working precision.
-    shift = exponent(value) + 1 - bits
-    negative = signbit(value)
-    unit = (BigInt(negative ? -1 : 1) << max(shift, 0)) // (BigInt(1) << max(-shift, 0))
-    lower = BigInt(1) << (bits - 1)
-    upper = lower << 1
-    while upper - lower > 1
-        middle = (lower + upper) >> 1
-        candidate = middle * unit
-        if negative ? candidate >= value : candidate <= value
-            lower = middle
-        else
-            upper = middle
-        end
-    end
-    return lower * unit
-end
 
 function randexcl(rng::AbstractRNG, itr, exclude, dims::Int)
     idxs = Int[]

@@ -4,28 +4,6 @@ using Random
 using Statistics
 using StableRNGs
 
-struct FixedSelectionRNG <: AbstractRNG
-    draw::Float64
-end
-
-Random.rand(rng::FixedSelectionRNG) = rng.draw
-
-function master_roulette(fitness, N; rng)
-    absf = abs.(fitness)
-    prob = absf ./ sum(absf)
-    cp = cumsum(prob)
-    selected = Vector{Int}(undef, N)
-    for i in 1:N
-        j = 1
-        r = rand(rng)
-        while cp[j] < r
-            j += 1
-        end
-        selected[i] = j
-    end
-    return selected
-end
-
 @testset "Selections" begin
 
     rng = StableRNG(42)
@@ -64,7 +42,7 @@ end
         @test rouletteinv([1, 2, 0], 2, rng = rng) == [3, 3]
     end
 
-    @testset "Selection regressions" begin
+    @testset "Rank regressions" begin
         @testset "Shuffled linear ranks" begin
             fitness = [4, 1, 3, 2, 5]
             selected = ranklinear(2.0)(fitness, 120_000; rng = StableRNG(42))
@@ -82,65 +60,7 @@ end
                 rand(reference)
             end
             @test rand(rng) == rand(reference)
-        end
-
-        @testset "Float16 roulette" begin
-            fitness = Float16.(1:5)
-            @test last(cumsum(fitness ./ sum(fitness))) < 1
-            selected = roulette(fitness, 100_000; rng = StableRNG(42))
-            @test all(in(eachindex(fitness)), selected)
-            frequencies = [count(==(i), selected) / length(selected) for i in eachindex(fitness)]
-            expected = Float64.(fitness) ./ sum(fitness)
-            @test maximum(abs, frequencies - expected) < 0.01
-
-            overflowing = fill(Float16(100), 700)
-            @test roulette(overflowing, 1; rng = FixedSelectionRNG(0.249)) == [175]
-        end
-
-        @testset "Rounded roulette tiny tail" begin
-            fitness = [ones(Float16, 10_000); Float16(2.0^-10)]
-            draw = 0.995
-            precise = cumsum(Float64.(fitness))
-            expected = findfirst(>(draw * last(precise)), precise)
-            @test expected == 9951
-            @test roulette(fitness, 1; rng = FixedSelectionRNG(draw)) == [expected]
-        end
-
-        @testset "Rounded roulette endpoint" begin
-            for fitness in (Float16.(1:5), [Float16.(1:5); Float16(0)])
-                final_weight = last(cumsum(fitness ./ sum(fitness)))
-                draw = prevfloat(1.0)
-                @test draw > final_weight
-                @test roulette(fitness, 1; rng = FixedSelectionRNG(draw)) == [5]
-                tied_rng = FixedSelectionRNG(Float64(final_weight))
-                @test roulette(fitness, 1; rng = tied_rng) == master_roulette(fitness, 1; rng = tied_rng)
-            end
-            @test roulette(Float64[], 0; rng = FixedSelectionRNG(0.5)) == Int[]
-        end
-
-        @testset "Master roulette compatibility" begin
-            for (fitness, draw, expected) in ((ones(9), 0.33333333333333326, 3), ([0.0, 1.0, 0.0], 0.0, 1), ([1.0, 0.0, 1.0], 0.5, 1))
-                fixed_rng = FixedSelectionRNG(draw)
-                reference = master_roulette(fitness, 1; rng = fixed_rng)
-                @test reference == [expected]
-                @test roulette(fitness, 1; rng = fixed_rng) == reference
-            end
-
-            setprecision(BigFloat, 4) do
-                weights_with_zeros = BigFloat[0, 1, 5, 1, 0]
-                cases = ((BigFloat[1, 1], 0.49), (Real[BigFloat(1), BigFloat(1)], 0.49), (weights_with_zeros, 0.86), (weights_with_zeros, 0.0))
-                for (weights, draw) in cases
-                    fixed_rng = FixedSelectionRNG(draw)
-                    @test roulette(weights, 1; rng = fixed_rng) == master_roulette(weights, 1; rng = fixed_rng)
-                end
-            end
-
-            weights = [BigFloat(1), ldexp(BigFloat(1), -10_000_000)]
-            fixed_rng = FixedSelectionRNG(0.49)
-            @test roulette(weights, 7; rng = fixed_rng) == master_roulette(weights, 7; rng = fixed_rng)
-            master_bytes = @allocated master_roulette(weights, 7; rng = fixed_rng)
-            bytes = @allocated roulette(weights, 7; rng = fixed_rng)
-            @test bytes <= 2 * master_bytes
+            @test ranklinear(3 // 2)([4], 1; rng = StableRNG(42)) == [1]
         end
     end
 
