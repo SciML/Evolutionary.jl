@@ -150,7 +150,7 @@ function optimize(
 
         after_while!(objfun, state, method, options)
 
-        result_metrics = ConvergenceMetric[snapshot_metric(metric) for metric in metrics(method)]
+        result_metrics = ConvergenceMetric[result_metric(metric, saved_tolerances) for metric in metrics(method)]
         return EvolutionaryOptimizationResults(
             method,
             minimizer(state),

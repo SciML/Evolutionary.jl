@@ -371,6 +371,34 @@ mutable struct ConfiguredConvergenceMetric <: ConvergenceMetric
     history::Vector{Float64}
 end
 
+struct HistoryMetric <: ConvergenceMetric
+    history::Vector{Float64}
+end
+
+HistoryMetric() = HistoryMetric(Float64[])
+Evolutionary.diff(metric::HistoryMetric) = metric.history[1]
+Evolutionary.tolerance(::HistoryMetric) = 0.1
+Evolutionary.description(::HistoryMetric) = "History metric"
+
+function Evolutionary.assess!(metric::HistoryMetric, state::Evolutionary.AbstractOptimizerState)
+    push!(metric.history, value(state))
+    return Evolutionary.converged(metric)
+end
+
+@testset "Skipped custom metric remains live in the result" begin
+    abs_metric = Evolutionary.AbsDiff(2.0)
+    history_metric = HistoryMetric()
+    method = GA(populationSize = 4, metrics = ConvergenceMetric[abs_metric, history_metric])
+    opts = Evolutionary.Options(iterations = 4, successive_f_tol = 0)
+    result = Evolutionary.optimize(_ -> 1.0, [0.0], method, opts)
+
+    @test Evolutionary.iterations(result) == 1
+    @test Evolutionary.converged(result)
+    @test result.metrics[1] === abs_metric
+    @test result.metrics[2] === history_metric
+    @test isempty(history_metric.history)
+end
+
 Evolutionary.description(::ConfiguredConvergenceMetric) = "Configured convergence metric"
 
 function Evolutionary.assess!(metric::ConfiguredConvergenceMetric, state::Evolutionary.AbstractOptimizerState)
@@ -390,9 +418,9 @@ end
     @test only(method.metrics) === metric
     @test metric.tol == 0.1
     @test metric.history == [1.0, 1.0]
-    @test Evolutionary.tolerance(only(result.metrics)) == opts.abstol
+    @test only(result.metrics) === metric
     metric.Δ = 2.0
-    @test Evolutionary.diff(only(result.metrics)) == 1.0
+    @test Evolutionary.diff(only(result.metrics)) == 2.0
 end
 
 @testset "Temporary option tolerances" begin
@@ -509,7 +537,7 @@ end
     @test Evolutionary.iterations(result) == 4
     @test !Evolutionary.converged(result)
     @test only(method.metrics) === metric
-    @test Evolutionary.tolerance(only(result.metrics)) == opts.abstol
+    @test only(result.metrics) === metric
     @test Evolutionary.diff(metric) == 2.0
     @test Evolutionary.tolerance(metric) == 0.05
 end

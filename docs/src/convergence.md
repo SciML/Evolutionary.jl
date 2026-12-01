@@ -16,6 +16,7 @@ checks for convergence if the minimizer or minimum is used to carry out further
 calculations.
 
 The `abstol` and `reltol` options override metric tolerances for a single call to `optimize`.
+Give each concurrent call to `optimize` its own optimizer instance and convergence metrics.
 
 ## Convergence Metrics
 
