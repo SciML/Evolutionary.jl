@@ -80,6 +80,18 @@ Random.rand(rng::FixedRankRNG) = rng.draw
             end
         end
 
+        @testset "Rational pressure near 2" begin
+            cases = (
+                (199999999999999999 // 100000000000000000, 1.0e-18),
+                (2 - 1 // (Int64(1) << 54), 2.0^-56),
+            )
+            for (pressure, draw) in cases
+                first_weight = (2 - pressure) / 2
+                expected = draw < first_weight ? 1 : 2
+                @test ranklinear(pressure)([1, 2], 1; rng = FixedRankRNG(draw)) == [expected]
+            end
+        end
+
         @testset "Rank draw boundaries" begin
             upper = FixedRankRNG(prevfloat(1.0))
             @test ranklinear(2.0)([2, 1, 6, 7, 8, 5, 4, 3], 1; rng = upper) == [8]
