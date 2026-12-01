@@ -69,6 +69,17 @@ Random.rand(rng::FixedRankRNG) = rng.draw
             @test ranklinear(3 // 2)([4], 1; rng = StableRNG(42)) == [1]
         end
 
+        @testset "Float16 pressure on a large population" begin
+            n = 40_000
+            fitness = collect(1:n)
+            select = ranklinear(Float16(2))
+            for draw in (0.25, 0.5, 0.75)
+                # At pressure 2 the cumulative weight through rank k is k(k-1)/(n(n-1)).
+                expected = findfirst(k -> (k * (k - 1)) // (n * (n - 1)) > draw, fitness)
+                @test select(fitness, 1; rng = FixedRankRNG(draw)) == [expected]
+            end
+        end
+
         @testset "Rank draw boundaries" begin
             upper = FixedRankRNG(prevfloat(1.0))
             @test ranklinear(2.0)([2, 1, 6, 7, 8, 5, 4, 3], 1; rng = upper) == [8]
@@ -84,7 +95,9 @@ Random.rand(rng::FixedRankRNG) = rng.draw
                 select = ranklinear(pressure)
                 @test all(populations) do fitness
                     index = only(select(fitness, 1; rng = FixedRankRNG(draw)))
-                    return index in eachindex(fitness) && (pressure < 2 || fitness[index] > 1)
+                    positive_weight = value -> pressure < 2 || value > 1
+                    expected = iszero(draw) ? findfirst(positive_weight, fitness) : findlast(positive_weight, fitness)
+                    return index == expected
                 end
             end
         end

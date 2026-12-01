@@ -23,6 +23,7 @@ To favor smaller objective values, use [`tournament`](@ref) or pass negated obje
 """
 function ranklinear(sp::Real)
     @assert 1.0 <= sp <= 2.0 "Selective pressure has to be in range [1.0, 2.0]."
+    pressure = convert(float(promote_type(typeof(sp), Float64)), sp)
     function rank(
             fitness::Vector{<:Real}, N::Int;
             rng::AbstractRNG = default_rng()
@@ -38,7 +39,8 @@ function ranklinear(sp::Real)
         end
         weights = Vector{Float64}(undef, λ)
         for (rank, index) in enumerate(sortperm(fitness))
-            weights[index] = (2 - sp + 2 * (sp - 1) * (rank - 1) / (λ - 1)) / λ
+            rank_fraction = (rank - 1) / (λ - 1)
+            weights[index] = (2 - pressure + 2 * (pressure - 1) * rank_fraction) / λ
         end
         last_positive = findlast(>(0), weights)
         last_positive === nothing && return pselection(rng, weights, N)
