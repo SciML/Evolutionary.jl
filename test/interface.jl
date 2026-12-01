@@ -280,7 +280,7 @@ end
         end
     end
     @test Evolutionary.tolerance(abs_metric) == 1.0e-12
-    @test isinf(Evolutionary.diff(abs_metric))
+    @test Evolutionary.diff(abs_metric) == 0.0
 
     @testset "Disabled metrics skip tolerance conversion" begin
         metric = Evolutionary.AbsDiff(1, Inf, 0)
@@ -290,7 +290,7 @@ end
         @test Evolutionary.iterations(result) == 4
         @test !Evolutionary.converged(result)
         @test metric.tol === 1
-        @test isinf(metric.Δ)
+        @test metric.Δ == 0.0
     end
 
     @testset "Callbacks add or remove Never" begin
@@ -323,6 +323,31 @@ end
         @test isempty(method.metrics)
         @test occursin("Convergence measures", sprint(show, result))
         @test !occursin("Metric-based convergence was disabled", sprint(show, result))
+    end
+
+    @testset "Re-enabled metrics compare consecutive iterations" begin
+        metric = Evolutionary.AbsDiff(0.125)
+        increment!(x; rng) = (x .+= 1.0)
+        method = GA(
+            populationSize = 4, crossoverRate = 0.0, mutationRate = 1.0,
+            mutation = increment!, metrics = [metric]
+        )
+        values = (0.0, 1.0, 2.0, 3.0, 1.0, 5.0)
+        fitness(x) = values[Int(only(x)) + 1]
+        function toggle_never(record)
+            if record.iteration == 1
+                push!(method.metrics, Evolutionary.Never())
+            elseif record.iteration == 3
+                pop!(method.metrics)
+            end
+            return false
+        end
+        opts = Evolutionary.Options(iterations = 5, successive_f_tol = 0, callback = toggle_never)
+        result = Evolutionary.optimize(fitness, x0, method, opts)
+
+        @test Evolutionary.iterations(result) == 5
+        @test !Evolutionary.converged(result)
+        @test minimum(result) == 5.0
     end
 
     @testset "Independent stopping conditions" begin
@@ -416,11 +441,24 @@ end
     @test Evolutionary.iterations(result) == 2
     @test !Evolutionary.converged(result)
     @test only(method.metrics) === metric
-    @test metric.tol == 0.1
+    @test metric.tol == 1.0e-3
     @test metric.history == [1.0, 1.0]
     @test only(result.metrics) === metric
     metric.Δ = 2.0
     @test Evolutionary.diff(only(result.metrics)) == 2.0
+end
+
+@testset "A custom metric keeps its applied tolerance" begin
+    metric = ConfiguredConvergenceMetric(Base, 0.125, Inf, Float64[])
+    method = GA(populationSize = 4, metrics = [metric])
+    opts = Evolutionary.Options(iterations = 4, successive_f_tol = 0, abstol = 2.0)
+    result = Evolutionary.optimize(_ -> 1.0, [0.0], method, opts)
+
+    @test Evolutionary.iterations(result) == 1
+    @test Evolutionary.converged(result)
+    @test only(result.metrics) === metric
+    @test metric.tol == 2.0
+    @test occursin("Configured convergence metric = 1.0 ≤ 2.0", sprint(show, result))
 end
 
 @testset "Temporary option tolerances" begin
@@ -517,6 +555,24 @@ end
     @test metric.tol == 2.0
 end
 
+struct FixedToleranceMetric <: ConvergenceMetric
+    tol::Float64
+end
+
+@testset "Tolerance cleanup after a failed assignment" begin
+    for (fixed_metric, error_type) in (
+            (FixedToleranceMetric(0.125), ErrorException),
+            (Evolutionary.AbsDiff(1, Inf, 0), InexactError),
+        )
+        metric = Evolutionary.AbsDiff(0.125)
+        method = GA(populationSize = 4, metrics = ConvergenceMetric[metric, fixed_metric])
+        opts = Evolutionary.Options(abstol = 0.5)
+
+        @test_throws error_type Evolutionary.optimize(_ -> 1.0, [0.0], method, opts)
+        @test metric.tol == 0.125
+    end
+end
+
 mutable struct VectorConvergenceMetric <: ConvergenceMetric
     tol::Float64
     Δ::Float64
@@ -539,7 +595,7 @@ end
     @test only(method.metrics) === metric
     @test only(result.metrics) === metric
     @test Evolutionary.diff(metric) == 2.0
-    @test Evolutionary.tolerance(metric) == 0.05
+    @test Evolutionary.tolerance(metric) == 0.1
 end
 
 @testset "Absolute tolerance preserves objective precision" begin

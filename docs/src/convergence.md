@@ -15,7 +15,9 @@ a bit careful when using the output from the solvers. It is advised to include
 checks for convergence if the minimizer or minimum is used to carry out further
 calculations.
 
-The `abstol` and `reltol` options override metric tolerances for a single call to `optimize`.
+Overrides from `abstol` and `reltol` last for one solve on built-in metrics, with
+`reltol` used only for single-objective solves and adding a `RelDiff` when needed.
+An `abstol` override on a custom metric persists after the solve.
 Give each concurrent call to `optimize` its own optimizer instance and convergence metrics.
 
 ## Convergence Metrics
