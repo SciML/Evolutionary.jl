@@ -197,48 +197,42 @@ function update_state!(
     state.s_σ .= (1 - c_σ) .* state.s_σ .+ sqrt(μ_eff * c_σ * (2 - c_σ)) * (B * z̄)
     h_σ = sum(abs2, state.s_σ) / N / (1 - (1 - c_σ)^(2 * itr)) < (2 + 4 / (N + 1))
     state.s = (1 - c_c) * state.s + (h_σ * sqrt(μ_eff * c_c * (2 - c_c))) * ȳ
-    # perform rank-one update
-    rank_1 = c_1 .* state.s * state.s'
-    # Apply D before normalizing so it can amplify tiny whitened components.
-    z_cov = D * z_λ
-    for (wi, zi, di) in zip(w, eachcol(z_λ), eachcol(z_cov))
-        wi < 0 || continue
-        transformed_scale = maximum(abs, di)
-        iszero(transformed_scale) && continue
-        whitened_scale = maximum(abs, zi)
-        scaled_norm = norm(zi ./ whitened_scale)
-        if transformed_scale > 1 && any(d -> 0 < abs(d) < transformed_scale * floatmin(T), di)
-            # Cancel the max-abs factors if their application would lose a component.
-            di ./= whitened_scale * scaled_norm
-        else
-            di ./= transformed_scale
-            di .*= (transformed_scale / whitened_scale) / scaled_norm
-        end
+    # A zero step has no direction and contributes nothing to the active update.
+    y_λ = B * D * z_λ
+    rank_weights = map(w, eachcol(z_λ)) do wi, zi
+        wi ≥ 0 && return wi
+        all(iszero, zi) && return zero(wi)
+        n² = norm(B * zi)^2
+        return isfinite(n²) && n² ≥ floatmin(T) ? (N / n²) * wi : T(Inf)
     end
-    y_λ = B * z_cov
+    c1a = c_1 * (1 - (1 - h_σ) * c_c * (2 - c_c))
     weight_limit = floatmax(T) / N
     min_step = sqrt(floatmin(T))
     max_step = sqrt(weight_limit / max(one(T), -last(w)))
-    rank_μ = if -last(w) < weight_limit &&
-            all(d -> iszero(d) || d ≥ min_step, D.diag) &&
+    small(x) = 0 < abs(x) < min_step
+    if -last(w) < weight_limit && all(isfinite, rank_weights) &&
+            !any(small, D.diag) && !any(small, z_λ) &&
             all(y -> iszero(y) || min_step ≤ abs(y) < max_step, y_λ)
-        c_μ * sum((wi < 0 ? N * wi : wi) * (yi * yi') for (wi, yi) in zip(w, eachcol(y_λ)))
+        rank_1 = c_1 .* state.s * state.s'
+        rank_μ = c_μ * sum(wi * (yi * yi') for (wi, yi) in zip(rank_weights, eachcol(y_λ)))
+        state.C .= (1 - c1a - c_μ * sum(w)) .* state.C + rank_1 + rank_μ
     else
-        # Split the magnitude across the two factors of the outer product.
-        # Keep the learning rate and weight separate until taking their roots.
-        rate = sqrt(abs(c_μ))
-        sum(zip(w, eachcol(z_cov), eachcol(y_λ))) do (wi, di, yi)
-            scale = rate * sqrt(abs(wi))
-            # Boost before the transform and damp after it to preserve tiny steps.
-            step = scale > 1 ? B * (scale .* di) : scale .* yi
-            # Apply N to one factor to avoid rounding it through sqrt(N).
-            outer = wi < 0 ? Symmetric((N .* step) * step') : step * step'
-            return (sign(c_μ) * sign(wi)) * outer
+        # Widen before applying D and round only after combining the signed updates.
+        z_wide = BigFloat.(z_λ)
+        y_wide = BigFloat.(B) * Diagonal(BigFloat.(D.diag)) * z_wide
+        w_wide = BigFloat.(w)
+        s_wide = BigFloat.(state.s)
+        rate = BigFloat(c_μ)
+        rank_μ = sum(zip(w_wide, eachcol(z_wide), eachcol(y_wide))) do (wi, zi, yi)
+            if wi < 0
+                n² = sum(abs2, zi)
+                wi = iszero(n²) ? zero(wi) : N * wi / n²
+            end
+            return wi * (yi * yi')
         end
+        state.C .= (1 - BigFloat(c1a) - rate * sum(w_wide)) .* BigFloat.(state.C) +
+            BigFloat(c_1) .* (s_wide * s_wide') + rate * rank_μ
     end
-    # update covariance
-    c1a = c_1 * (1 - (1 - h_σ) * c_c * (2 - c_c))
-    state.C .= (1 - c1a - c_μ * sum(w)) .* state.C + rank_1 + rank_μ
     # adapt step-size σ
     state.σ = σ * exp(min(1, (c_σ / d_σ) * (sum(abs2, state.s_σ) / N - 1) / 2))
 

@@ -181,19 +181,32 @@ using StableRNGs
         @test state.C ≈ [0.7 -0.2; -0.2 2.8]
     end
 
-    @testset "CMA-ES subnormal covariance cancellation" begin
-        m = CMAES(lambda = 2, weights = [1.0, -1.0], c_mu = 1.0, c_1 = 0.0, c_c = 0.2, c_sigma = 0.2)
+    @testset "CMA-ES subnormal covariance ($case)" for (case, variances, fixed, learning_rate) in (
+            ("case A", [nextfloat(0.0), 1.0], [0.5 * sqrt(nextfloat(0.0)), 0.0], 0.4),
+            ("case B", [1.0, 1.96], fill(nextfloat(0.0), 2), 0.25),
+            ("cancellation", [nextfloat(0.0), 1.0], [0.5 * sqrt(nextfloat(0.0)), 0.5], 1.0),
+        )
+        m = CMAES(lambda = 2, weights = [1.0, -1.0], c_mu = learning_rate, c_1 = 0.0, c_c = 0.2, c_sigma = 0.2)
         opts = Evolutionary.Options(rng = StableRNG(42))
         population = [zeros(2)]
         objfun = Evolutionary.EvolutionaryObjective(x -> sum(abs2, x), first(population))
         state = Evolutionary.initial_state(m, opts, objfun, population)
-        δ = nextfloat(0.0)
-        state.C .= [δ 0.0; 0.0 1.0]
-        fixed = state.σ .* [sqrt(δ), 1.0]
+        state.C[1, 1], state.C[2, 2] = variances
         constraints = BoxConstraints(fixed, fixed)
 
+        # Both offspring repair to the same point. Use the rounded whitened
+        # coordinates, then evaluate the covariance formula in higher precision.
+        deviations = sqrt.(variances)
+        whitened_step = BigFloat.((fixed ./ state.σ) .* inv.(deviations))
+        step = BigFloat.(deviations) .* whitened_step
+        expected = BigFloat.(state.C) +
+            (BigFloat(learning_rate) * (1 - 2 / sum(abs2, whitened_step))) .* (step * step')
         @test !Evolutionary.update_state!(objfun, constraints, state, population, m, opts, 1)
-        @test state.C[1, 1] == δ
+        @test state.C ≈ Float64.(expected)
+        @test state.C[1, 1] == Float64(expected[1, 1])
+        if case != "case B"
+            @test state.C[1, 1] == nextfloat(0.0)
+        end
     end
 
     @testset "CMA-ES preserves amplified repaired components" begin
