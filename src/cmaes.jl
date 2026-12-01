@@ -134,6 +134,9 @@ function initial_state(method::CMAES, options, objfun, population)
     )
 end
 
+# Julia 1.10 shares BigFloat's working precision across threads.
+const CMAES_PRECISION_LOCK = ReentrantLock()
+
 function update_state!(
         objfun, constraints, state::CMAESState{T, TI}, population::AbstractVector{TI},
         method::CMAES, options, itr
@@ -217,21 +220,25 @@ function update_state!(
         rank_μ = c_μ * sum(wi * (yi * yi') for (wi, yi) in zip(rank_weights, eachcol(y_λ)))
         state.C .= (1 - c1a - c_μ * sum(w)) .* state.C + rank_1 + rank_μ
     else
-        # Widen before applying D and round only after combining the signed updates.
-        z_wide = BigFloat.(z_λ)
-        y_wide = BigFloat.(B) * Diagonal(BigFloat.(D.diag)) * z_wide
-        w_wide = BigFloat.(w)
-        s_wide = BigFloat.(state.s)
-        rate = BigFloat(c_μ)
-        rank_μ = sum(zip(w_wide, eachcol(z_wide), eachcol(y_wide))) do (wi, zi, yi)
-            if wi < 0
-                n² = sum(abs2, zi)
-                wi = iszero(n²) ? zero(wi) : N * wi / n²
+        lock(CMAES_PRECISION_LOCK) do
+            # Keep cancellation residuals across the Float64 exponent range.
+            setprecision(BigFloat, 2200) do
+                z_wide = BigFloat.(z_λ)
+                y_wide = BigFloat.(B) * Diagonal(BigFloat.(D.diag)) * z_wide
+                w_wide = BigFloat.(w)
+                s_wide = BigFloat.(state.s)
+                rate = BigFloat(c_μ)
+                rank_μ = sum(zip(w_wide, eachcol(z_wide), eachcol(y_wide))) do (wi, zi, yi)
+                    if wi < 0
+                        n² = sum(abs2, zi)
+                        wi = iszero(n²) ? zero(wi) : N * wi / n²
+                    end
+                    return wi * (yi * yi')
+                end
+                state.C .= (1 - BigFloat(c1a) - rate * sum(w_wide)) .* BigFloat.(state.C) +
+                    BigFloat(c_1) .* (s_wide * s_wide') + rate * rank_μ
             end
-            return wi * (yi * yi')
         end
-        state.C .= (1 - BigFloat(c1a) - rate * sum(w_wide)) .* BigFloat.(state.C) +
-            BigFloat(c_1) .* (s_wide * s_wide') + rate * rank_μ
     end
     # adapt step-size σ
     state.σ = σ * exp(min(1, (c_σ / d_σ) * (sum(abs2, state.s_σ) / N - 1) / 2))

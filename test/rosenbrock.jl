@@ -1,5 +1,5 @@
 using Evolutionary
-using LinearAlgebra: eigen, Symmetric
+using LinearAlgebra: eigen, isposdef, Symmetric
 using Test
 using Random
 using StableRNGs
@@ -207,6 +207,32 @@ using StableRNGs
         if case != "case B"
             @test state.C[1, 1] == nextfloat(0.0)
         end
+    end
+
+    @testset "CMA-ES covariance fallback precision" begin
+        function repaired_covariance(weights, c_mu)
+            m = CMAES(lambda = 2, weights = weights, c_mu = c_mu, c_1 = 0.0, c_c = 0.2, c_sigma = 0.2)
+            opts = Evolutionary.Options(rng = StableRNG(42))
+            population = [zeros(2)]
+            objfun = Evolutionary.EvolutionaryObjective(x -> sum(abs2, x), first(population))
+            state = Evolutionary.initial_state(m, opts, objfun, population)
+            fixed = [0.5, 2.0^-521]
+            constraints = BoxConstraints(fixed, fixed)
+
+            @test !Evolutionary.update_state!(objfun, constraints, state, population, m, opts, 1)
+            return state.C
+        end
+
+        covariance = repaired_covariance([1.0, -1.0], 1.0)
+        @test covariance[1, 1] == 2.0^-1039
+        @test isposdef(Symmetric(covariance))
+
+        covariance = repaired_covariance([1.0, 0.0], 0.1)
+        @test covariance[2, 2] == 0.9
+        low_precision_covariance = setprecision(BigFloat, 8) do
+            repaired_covariance([1.0, 0.0], 0.1)
+        end
+        @test low_precision_covariance == covariance
     end
 
     @testset "CMA-ES preserves amplified repaired components" begin
