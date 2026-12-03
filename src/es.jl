@@ -4,8 +4,8 @@ Implementation of Evolution Strategy: (μ/ρ(+/,)λ)-ES
 The constructor takes following keyword arguments:
 
 - `initStrategy`: an initial strategy description, (default: empty)
-- `recombination`: ES recombination function for population (default: `first`), see [Crossover](@ref)
-- `srecombination`: ES recombination function for strategies (default: `first`), see [Crossover](@ref)
+- `recombination`: ES recombination function for population (default: [`average`](@ref)), see [Crossover](@ref)
+- `srecombination`: ES recombination function for strategies (default: [`average`](@ref)), see [Crossover](@ref)
 - `mutation`: [Mutation](@ref) function for population (default: [`nop`](@ref))
 - `smutation`: [Mutation](@ref) function for strategies (default: [`nop`](@ref))
 - `μ`/`mu`: the number of parents
@@ -28,8 +28,8 @@ struct ES{T1, T2, T3, T4} <: AbstractOptimizer
 
     ES(;
         initStrategy::AbstractStrategy = NoStrategy(),
-        recombination::T1 = first,
-        srecombination::T2 = first,
+        recombination::T1 = average,
+        srecombination::T2 = average,
         mutation::T3 = nop,
         smutation::T4 = nop,
         μ::Integer = 1,
@@ -124,10 +124,11 @@ function update_state!(objfun, constraints, state, population::AbstractVector{IT
 
     # Select new parent population
     if selection == :plus
-        idxs = sortperm(vcat(state.fitness, fitoff))[1:μ]
+        fitness = vcat(state.fitness, fitoff)
+        idxs = sortperm(fitness)[1:μ]
         population .= vcat(population, offspring)[idxs]
         state.strategies .= vcat(state.strategies, stgoff)[idxs]
-        state.fitness .= vcat(state.fitness, fitoff)[idxs]
+        state.fitness .= fitness[idxs]
     else
         idxs = sortperm(fitoff)[1:μ]
         for (i, j) in enumerate(idxs)
