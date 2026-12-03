@@ -1,4 +1,5 @@
 using Evolutionary
+using LinearAlgebra: eigen, isposdef, Symmetric
 using Test
 using Random
 using StableRNGs
@@ -101,18 +102,183 @@ using StableRNGs
     @test state.σ < 15
 
     # CMA-ES offspring repaired onto the parent keep the covariance matrix finite
-    for (dim, initial, constraints) in (
-            (1, zeros(1), BoxConstraints(0.0, 1.0, 1)),
-            (3, fill(0.3, 3), BoxConstraints(fill(0.3, 3), fill(0.3, 3))),
+    for (initial, upper) in (
+            (zeros(1), ones(1)),
+            (fill(0.3, 3), fill(0.3, 3)),
         )
         Random.seed!(rng, 42)
         m = CMAES(mu = 5, lambda = 10)
         opts = Evolutionary.Options(rng = rng)
-        objfun = Evolutionary.EvolutionaryObjective(x -> sum(abs2, x .- 0.5), zeros(dim))
+        constraints = BoxConstraints(initial, upper)
+        objfun = Evolutionary.EvolutionaryObjective(x -> sum(abs2, x .- 0.5), zero(initial))
         population = [copy(initial) for _ in 1:m.μ]
         state = Evolutionary.initial_state(m, opts, objfun, population)
-        Evolutionary.update_state!(objfun, constraints, state, population, m, opts, 1)
-        @test all(isfinite, state.C)
+        initial_covariance = copy(state.C)
+        decay = 1 - state.c_1 - state.c_μ * sum(state.wᵢ)
+        for itr in 1:2
+            @test !Evolutionary.update_state!(objfun, constraints, state, population, m, opts, itr)
+            @test all(isfinite, state.C)
+            if initial == upper
+                @test all(iszero, state.z)
+                @test all(iszero, state.s)
+                @test all(iszero, state.s_σ)
+                @test state.C ≈ decay^itr * initial_covariance
+            end
+        end
+    end
+
+    @testset "CMA-ES tiny nonzero repairs ($upper, $initial_covariance)" for (upper, initial_covariance) in (
+            (1.0e-200, 1.0), (1.0f-25, 1.0f0), (1.0e-180, 1.0e-160),
+        )
+        T = typeof(upper)
+        initial = zeros(T, 1)
+        constraints = BoxConstraints(zero(T), upper, 1)
+        m = CMAES()
+        opts = Evolutionary.Options(rng = StableRNG(42))
+        reference_rng = copy(opts.rng)
+        objfun = Evolutionary.EvolutionaryObjective(x -> x[1], initial)
+        population = [copy(initial) for _ in 1:m.μ]
+        state = Evolutionary.initial_state(m, opts, objfun, population)
+        state.C .= initial_covariance
+        expected_covariance = initial_covariance
+        decay = 1 - state.c_1 - state.c_μ * sum(state.wᵢ)
+        draws = similar(state.z)
+        for itr in 1:2
+            parent = only(state.parent)
+            sample_scale = state.σ * sqrt(expected_covariance)
+            randn!(reference_rng, draws)
+            repaired_steps = clamp.(parent .+ sample_scale .* draws, zero(T), upper) .- parent
+            ranked_steps = sort(vec(repaired_steps))
+
+            # The positive and rank-one updates underflow for these bounds. In
+            # one dimension each nonzero active step contributes its full weight.
+            active_weight = sum((w for (w, step) in zip(state.wᵢ, ranked_steps) if w < 0 && !iszero(step)); init = zero(T))
+            expected_covariance *= decay + state.c_μ * active_weight
+
+            @test !Evolutionary.update_state!(objfun, constraints, state, population, m, opts, itr)
+            @test state.z ≈ repaired_steps ./ sample_scale
+            @test isfinite(only(state.C))
+            @test only(state.C) ≈ expected_covariance
+        end
+    end
+
+    @testset "CMA-ES subnormal fixed repair" begin
+        m = CMAES(lambda = 2, weights = [1.0, -1.0], c_mu = 0.1, c_1 = 0.2, c_c = 0.2, c_sigma = 0.2)
+        opts = Evolutionary.Options(rng = StableRNG(42))
+        initial = zeros(2)
+        objfun = Evolutionary.EvolutionaryObjective(x -> sum(abs2, x), initial)
+        population = [copy(initial)]
+        state = Evolutionary.initial_state(m, opts, objfun, population)
+        state.C .= [1.0 0.0; 0.0 4.0]
+        δ = nextfloat(0.0)
+        fixed = [δ, 2δ]
+        constraints = BoxConstraints(fixed, fixed)
+
+        @test !Evolutionary.update_state!(objfun, constraints, state, population, m, opts, 1)
+        @test abs.(state.z) == fill(2δ, 2, 2)
+        # The whitened unit direction has equal components. Its outer product
+        # in search coordinates is [0.5 1; 1 2], with covariance weight -0.2.
+        @test state.C ≈ [0.7 -0.2; -0.2 2.8]
+    end
+
+    @testset "CMA-ES subnormal covariance ($case)" for (case, variances, fixed, learning_rate) in (
+            ("case A", [nextfloat(0.0), 1.0], [0.5 * sqrt(nextfloat(0.0)), 0.0], 0.4),
+            ("case B", [1.0, 1.96], fill(nextfloat(0.0), 2), 0.25),
+            ("cancellation", [nextfloat(0.0), 1.0], [0.5 * sqrt(nextfloat(0.0)), 0.5], 1.0),
+        )
+        m = CMAES(lambda = 2, weights = [1.0, -1.0], c_mu = learning_rate, c_1 = 0.0, c_c = 0.2, c_sigma = 0.2)
+        opts = Evolutionary.Options(rng = StableRNG(42))
+        population = [zeros(2)]
+        objfun = Evolutionary.EvolutionaryObjective(x -> sum(abs2, x), first(population))
+        state = Evolutionary.initial_state(m, opts, objfun, population)
+        state.C[1, 1], state.C[2, 2] = variances
+        constraints = BoxConstraints(fixed, fixed)
+
+        # Both offspring repair to the same point. Use the rounded whitened
+        # coordinates, then evaluate the covariance formula in higher precision.
+        deviations = sqrt.(variances)
+        whitened_step = BigFloat.((fixed ./ state.σ) .* inv.(deviations))
+        step = BigFloat.(deviations) .* whitened_step
+        expected = BigFloat.(state.C) +
+            (BigFloat(learning_rate) * (1 - 2 / sum(abs2, whitened_step))) .* (step * step')
+        @test !Evolutionary.update_state!(objfun, constraints, state, population, m, opts, 1)
+        @test state.C ≈ Float64.(expected)
+        @test state.C[1, 1] == Float64(expected[1, 1])
+        if case != "case B"
+            @test state.C[1, 1] == nextfloat(0.0)
+        end
+    end
+
+    @testset "CMA-ES covariance fallback precision" begin
+        function repaired_covariance(weights, c_mu)
+            m = CMAES(lambda = 2, weights = weights, c_mu = c_mu, c_1 = 0.0, c_c = 0.2, c_sigma = 0.2)
+            opts = Evolutionary.Options(rng = StableRNG(42))
+            population = [zeros(2)]
+            objfun = Evolutionary.EvolutionaryObjective(x -> sum(abs2, x), first(population))
+            state = Evolutionary.initial_state(m, opts, objfun, population)
+            fixed = [0.5, 2.0^-521]
+            constraints = BoxConstraints(fixed, fixed)
+
+            @test !Evolutionary.update_state!(objfun, constraints, state, population, m, opts, 1)
+            return state.C
+        end
+
+        covariance = repaired_covariance([1.0, -1.0], 1.0)
+        @test covariance[1, 1] == 2.0^-1039
+        @test isposdef(Symmetric(covariance))
+
+        covariance = repaired_covariance([1.0, 0.0], 0.1)
+        @test covariance[2, 2] == 0.9
+        low_precision_covariance = setprecision(BigFloat, 8) do
+            repaired_covariance([1.0, 0.0], 0.1)
+        end
+        @test low_precision_covariance == covariance
+    end
+
+    @testset "CMA-ES preserves amplified repaired components" begin
+        m = CMAES(lambda = 2, weights = [1.0, -1.0], c_mu = 1.0, c_1 = 0.0, c_c = 0.2, c_sigma = 0.2)
+        opts = Evolutionary.Options(rng = StableRNG(42))
+        population = [zeros(2)]
+        objfun = Evolutionary.EvolutionaryObjective(x -> sum(abs2, x), first(population))
+        state = Evolutionary.initial_state(m, opts, objfun, population)
+        state.C .= [2.0^1000 0.0; 0.0 1.0]
+        fixed = [2.0^-575, 1.0]
+        constraints = BoxConstraints(fixed, fixed)
+
+        @test !Evolutionary.update_state!(objfun, constraints, state, population, m, opts, 1)
+        @test state.C[1, 2] == state.C[2, 1] == 2.0^-574
+    end
+
+    @testset "CMA-ES large negative weight" begin
+        m = CMAES(lambda = 2, weights = [1.0, -1.0e308], c_mu = 1.0e-309, c_1 = 0.1, c_c = 0.2, c_sigma = 0.2)
+        opts = Evolutionary.Options(iterations = 2, rng = StableRNG(42))
+        result = Evolutionary.optimize(x -> sum(abs2, x), zeros(2), m, opts)
+        @test Evolutionary.f_calls(result) == 4
+
+        Random.seed!(opts.rng, 42)
+        population = [zeros(2)]
+        objfun = Evolutionary.EvolutionaryObjective(x -> sum(abs2, x), first(population))
+        state = Evolutionary.initial_state(m, opts, objfun, population)
+
+        # For the first update C is the identity and both paths start at zero.
+        basis = eigen(Symmetric(state.C)).vectors
+        draws = BigFloat.(basis * randn!(copy(opts.rng), similar(state.z)))
+        best, worst = eachcol(draws[:, sortperm(vec(sum(abs2, draws; dims = 1)))])
+        w_best, w_worst = BigFloat.(state.wᵢ)
+        c_1, c_c, c_μ = BigFloat.((state.c_1, state.c_c, state.c_μ))
+        path_rate = c_c * (2 - c_c)
+        h_σ = sum(abs2, best) / 2 < 2 + 4 // 3
+        decay = 1 - c_1 * (1 - (1 - h_σ) * path_rate) - c_μ * (w_best + w_worst)
+        expected = decay .* [1 0; 0 1] +
+            (c_1 * h_σ * path_rate + c_μ * w_best) .* (best * best') +
+            (2 * c_μ * w_worst / sum(abs2, worst)) .* (worst * worst')
+        for itr in 1:2
+            @test !Evolutionary.update_state!(objfun, Evolutionary.NoConstraints(), state, population, m, opts, itr)
+            @test all(isfinite, state.C)
+            if itr == 1
+                @test state.C ≈ Float64.(expected)
+            end
+        end
     end
 
     # CMA-ES under random selection: the step size neither collapses nor explodes,
