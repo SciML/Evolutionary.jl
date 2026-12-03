@@ -92,72 +92,123 @@ function optimize(
     converged, counter_tol = false, 0 # tolerance convergence
     is_moo = ismultiobjective(objfun)
 
-    # initialize convergence metrics
-    # use abstol as a tolerance value for metrics
-    if !isinf(options.abstol)
-        for m in method.metrics
-            m.tol = options.abstol
+    configured_metrics = metrics(method)
+    saved_tolerances = Tuple{ConvergenceMetric, Any}[]
+    added_relative = nothing
+    overrides_pending = has_never_metric(configured_metrics)
+    try
+        if !overrides_pending
+            added_relative = apply_tolerance_overrides!(configured_metrics, saved_tolerances, options, is_moo)
         end
-    end
-    # if reltol is set, try to add RelDiff metric
-    if !(isinf(options.reltol) || is_moo)
-        idx = findfirst(m -> isa(m, RelDiff), method.metrics)
-        if idx === nothing
-            push!(method.metrics, RelDiff(options.reltol))
-        else
-            method.metrics[idx].tol = options.reltol
-        end
-    end
 
-    options.show_trace && print_header(method)
-    trace!(tr, iteration, objfun, state, population, method, options, time() - t0)
-
-    _time = time()
-    while !converged && !stopped && iteration < options.iterations
-        iteration += 1
-
-        # perform state update
-        update_state!(objfun, constraints, state, population, method, options, iteration) && break
-
-        # evaluate convergence
-        converged = assess_convergence(state, method)
-
-        # check convergence persistence
-        counter_tol = converged ? counter_tol + 1 : 0
-        converged = converged && (counter_tol > options.successive_f_tol)
-
-        # custom state-based termination
-        converged = converged || terminate(state)
-
-        if tracing
-            # update trace; callbacks can stop routine early by returning true
-            stopped_by_callback = trace!(tr, iteration, objfun, state, population, method, options, time() - t0)
-        end
+        options.show_trace && print_header(method)
+        trace!(tr, iteration, objfun, state, population, method, options, time() - t0)
 
         _time = time()
-        stopped_by_time_limit = _time - t0 > options.time_limit
+        while !converged && !stopped && iteration < options.iterations
+            iteration += 1
 
-        if stopped_by_callback || stopped_by_time_limit
-            stopped = true
+            # perform state update
+            update_state!(objfun, constraints, state, population, method, options, iteration) && break
+
+            # evaluate convergence
+            active_metrics = metrics(method)
+            converged = false
+            if has_never_metric(active_metrics)
+                # Keep consecutive observations current while convergence is disabled.
+                for metric in active_metrics
+                    assess!(metric, state)
+                end
+            else
+                if overrides_pending
+                    configured_metrics = active_metrics
+                    added_relative = apply_tolerance_overrides!(configured_metrics, saved_tolerances, options, is_moo)
+                    overrides_pending = false
+                end
+                converged = assess_convergence(state, method)
+            end
+
+            # check convergence persistence
+            counter_tol = converged ? counter_tol + 1 : 0
+            metric_converged = converged && (counter_tol > options.successive_f_tol)
+
+            # custom state-based termination
+            converged = metric_converged || terminate(state)
+
+            if tracing
+                # update trace; callbacks can stop routine early by returning true
+                stopped_by_callback = trace!(tr, iteration, objfun, state, population, method, options, time() - t0)
+                # A callback may disable the metric convergence just detected.
+                if metric_converged && has_never_metric(metrics(method))
+                    counter_tol = 0
+                    converged = terminate(state)
+                end
+            end
+
+            _time = time()
+            stopped_by_time_limit = _time - t0 > options.time_limit
+
+            if stopped_by_callback || stopped_by_time_limit
+                stopped = true
+            end
+        end
+
+        after_while!(objfun, state, method, options)
+
+        result_metrics = ConvergenceMetric[result_metric(metric, saved_tolerances) for metric in metrics(method)]
+        return EvolutionaryOptimizationResults(
+            method,
+            minimizer(state),
+            is_moo ? NaN : value(state),
+            iteration,
+            iteration == options.iterations,
+            converged,
+            result_metrics,
+            tr,
+            f_calls(objfun),
+            options.time_limit,
+            _time - t0,
+            is_moo,
+        )
+    finally
+        # An existing RelDiff can receive both overrides, so unwind in reverse order.
+        for (metric, tol) in Iterators.reverse(saved_tolerances)
+            metric.tol = tol
+        end
+        if added_relative !== nothing
+            filter!(metric -> metric !== added_relative, configured_metrics)
         end
     end
+end
 
-    after_while!(objfun, state, method, options)
+function apply_tolerance_overrides!(configured_metrics, saved_tolerances, options, is_moo)
+    if !isinf(options.abstol)
+        for metric in configured_metrics
+            override_tolerance!(metric, options.abstol, saved_tolerances)
+        end
+    end
+    if !(isinf(options.reltol) || is_moo)
+        idx = findfirst(m -> m isa RelDiff, configured_metrics)
+        if idx === nothing
+            metric = RelDiff(options.reltol)
+            push!(configured_metrics, metric)
+            return metric
+        end
+        override_tolerance!(configured_metrics[idx], options.reltol, saved_tolerances)
+    end
+    return nothing
+end
 
-    return EvolutionaryOptimizationResults(
-        method,
-        minimizer(state),
-        is_moo ? NaN : value(state),
-        iteration,
-        iteration == options.iterations,
-        converged,
-        metrics(method),
-        tr,
-        f_calls(objfun),
-        options.time_limit,
-        _time - t0,
-        is_moo,
-    )
+function override_tolerance!(metric::ConvergenceMetric, tol, saved_tolerances)
+    metric.tol = tol
+    return nothing
+end
+
+function override_tolerance!(metric::Union{AbsDiff, RelDiff, GD}, tol, saved_tolerances)
+    previous_tol = metric.tol
+    metric.tol = tol
+    push!(saved_tolerances, (metric, previous_tol))
+    return nothing
 end
 
 after_while!(objfun, state, method, options) = nothing

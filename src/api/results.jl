@@ -130,7 +130,9 @@ function show(io::IO, r::EvolutionaryOptimizationResults)
     print(io, " * Found with\n")
     print(io, "    Algorithm: $(summary(r))\n")
     print(io, "\n")
-    if length(r.metrics) > 0
+    if has_never_metric(r.metrics)
+        print(io, " * Metric-based convergence was disabled\n\n")
+    elseif !isempty(r.metrics)
         print(io, " * Convergence measures\n")
         maxdsclen = maximum(length(description(cm)) for cm in r.metrics)
         rpd = " "^4
