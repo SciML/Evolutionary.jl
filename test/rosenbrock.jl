@@ -95,24 +95,28 @@ using StableRNGs
     objfun = Evolutionary.EvolutionaryObjective(rosenbrock10, zeros(10))
     population = [rand(rng, 10) for _ in 1:m.μ]
     state = Evolutionary.initial_state(m, opts, objfun, population)
-    for itr in 1:100
-        Evolutionary.update_state!(objfun, BoxConstraints(-5.0, 10.0, 10), state, population, m, opts, itr)
-    end
+    @test !any(Evolutionary.update_state!(objfun, BoxConstraints(-5.0, 10.0, 10), state, population, m, opts, itr) for itr in 1:100)
     @test state.σ < 15
 
-    # CMA-ES offspring repaired onto the parent keep the covariance matrix finite
-    for (dim, initial, constraints) in (
-            (1, zeros(1), BoxConstraints(0.0, 1.0, 1)),
-            (3, fill(0.3, 3), BoxConstraints(fill(0.3, 3), fill(0.3, 3))),
+    # CMA-ES offspring repaired onto the parent, or a tiny step away from it, keep the covariance matrix finite
+    for (f, initial, constraints) in (
+            (x -> sum(abs2, x .- 0.5), zeros(1), BoxConstraints(0.0, 1.0, 1)),
+            (x -> sum(abs2, x .- 0.5), fill(0.3, 3), BoxConstraints(fill(0.3, 3), fill(0.3, 3))),
+            (sum, zeros(1), BoxConstraints(0.0, 1.0e-200, 1)),
+            (sum, zeros(Float32, 1), BoxConstraints(0.0f0, 1.0f-25, 1)),
         )
         Random.seed!(rng, 42)
         m = CMAES(mu = 5, lambda = 10)
         opts = Evolutionary.Options(rng = rng)
-        objfun = Evolutionary.EvolutionaryObjective(x -> sum(abs2, x .- 0.5), zeros(dim))
+        objfun = Evolutionary.EvolutionaryObjective(f, initial)
         population = [copy(initial) for _ in 1:m.μ]
         state = Evolutionary.initial_state(m, opts, objfun, population)
         Evolutionary.update_state!(objfun, constraints, state, population, m, opts, 1)
         @test all(isfinite, state.C)
+        if length(initial) == 3
+            @test iszero(state.z) && iszero(state.s) && iszero(state.s_σ)
+        end
+        @test !Evolutionary.update_state!(objfun, constraints, state, population, m, opts, 2)
     end
 
     # CMA-ES under random selection: the step size neither collapses nor explodes,
