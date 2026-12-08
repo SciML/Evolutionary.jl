@@ -91,16 +91,17 @@ function optimize(
     stopped, stopped_by_callback = false, false
     converged, counter_tol = false, 0 # tolerance convergence
     is_moo = ismultiobjective(objfun)
+    never_converge = any(m -> m isa Never, metrics(method))
 
     # initialize convergence metrics
     # use abstol as a tolerance value for metrics
-    if !isinf(options.abstol)
+    if !(never_converge || isinf(options.abstol))
         for m in method.metrics
             m.tol = options.abstol
         end
     end
     # if reltol is set, try to add RelDiff metric
-    if !(isinf(options.reltol) || is_moo)
+    if !(never_converge || isinf(options.reltol) || is_moo)
         idx = findfirst(m -> isa(m, RelDiff), method.metrics)
         if idx === nothing
             push!(method.metrics, RelDiff(options.reltol))
@@ -120,7 +121,7 @@ function optimize(
         update_state!(objfun, constraints, state, population, method, options, iteration) && break
 
         # evaluate convergence
-        converged = assess_convergence(state, method)
+        converged = !never_converge && assess_convergence(state, method)
 
         # check convergence persistence
         counter_tol = converged ? counter_tol + 1 : 0

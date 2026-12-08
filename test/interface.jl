@@ -215,3 +215,50 @@ include("types.jl")
     @test res.metrics[2].tol == 1.0e-4
 
 end
+
+@testset "Never convergence metric" begin
+    flat(x) = 1.0
+    function solve(method; kwargs...)
+        opts = Evolutionary.Options(; iterations = 4, successive_f_tol = 0, kwargs...)
+        return Evolutionary.optimize(flat, ones(3), method, opts)
+    end
+    function runs_all_iterations(method; kwargs...)
+        res = solve(method; kwargs...)
+        @test Evolutionary.iterations(res) == 4
+        @test !Evolutionary.converged(res)
+    end
+
+    never = Evolutionary.Never()
+    @test isnan(Evolutionary.diff(never))
+    @test isnan(Evolutionary.tolerance(never))
+    @test !Evolutionary.converged(never)
+
+    @testset "tolerance $tols" for tols in ((; abstol = 1.0e-3), (; reltol = 1.0e-3))
+        ga = GA(metrics = [Evolutionary.Never()])
+        runs_all_iterations(ga; tols...)
+        @test only(ga.metrics) isa Evolutionary.Never
+        runs_all_iterations(ga)
+    end
+
+    @testset "mixed with other metrics" begin
+        absdiff = Evolutionary.AbsDiff(1.0e-12)
+        for metrics in ([never, absdiff], [absdiff, never])
+            ga = GA(metrics = ConvergenceMetric[metrics...])
+            runs_all_iterations(ga)
+            runs_all_iterations(ga; abstol = 1.0e-3, reltol = 1.0e-3)
+            @test ga.metrics == metrics
+            @test absdiff.tol == 1.0e-12
+        end
+    end
+
+    @testset "other stopping conditions" begin
+        for stop in ((; callback = _ -> true), (; time_limit = -1.0))
+            res = solve(GA(metrics = [never]); stop...)
+            @test Evolutionary.iterations(res) == 1
+            @test !Evolutionary.converged(res)
+        end
+        res = solve(GA(); reltol = 1.0e-3)
+        @test Evolutionary.iterations(res) == 2
+        @test Evolutionary.converged(res)
+    end
+end
