@@ -11,7 +11,7 @@ function average(population::Vector{T}; kwargs...) where {T <: AbstractVector}
     for i in 1:l
         obj += population[i]
     end
-    return obj./l
+    return obj ./ l
 end
 
 """
@@ -19,7 +19,7 @@ end
 
 Returns an *one* offspring individual of a multi-parent recombination by random copying from `population`.
 """
-function marriage(population::Vector{T}; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
+function marriage(population::Vector{T}; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
     s = length(population)
     l = length(first(population))
     obj = zeros(eltype(T), l)
@@ -41,7 +41,7 @@ Returns the average value of the mutation parameter ``\\sigma`` of strategies `s
 function average(ss::Vector{<:AbstractStrategy}; kwargs...)
     s = copy(first(ss))
     l = length(ss)
-    s.σ = mapreduce(s->s.σ/l, +, ss)
+    s.σ = mapreduce(s -> s.σ / l, +, ss)
     return s
 end
 
@@ -52,9 +52,9 @@ end
 """
     genop(v1, v2)
 
-Returns the same parameter individuals `v1` and `v2` as an offspring pair (GENetic No OPeration).
+Returns copies of the parameter individuals `v1` and `v2` as an offspring pair (GENetic No OPeration).
 """
-genop(v1::T, v2::T; kwargs...) where {T <: AbstractVector} = (v1,v2)
+genop(v1::T, v2::T; kwargs...) where {T <: AbstractVector} = (copy(v1), copy(v2))
 
 # Binary crossovers
 # -----------------
@@ -64,7 +64,7 @@ genop(v1::T, v2::T; kwargs...) where {T <: AbstractVector} = (v1,v2)
 
 Single point crossover between `v1` and `v2` individuals.
 """
-function SPX(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
+function SPX(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
     l = length(v1)
     c1 = copy(v1)
     c2 = copy(v2)
@@ -80,12 +80,12 @@ end
 
 Two point crossover between `v1` and `v2` individuals.
 """
-function TPX(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
+function TPX(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
     l = length(v1)
     c1 = copy(v1)
     c2 = copy(v2)
     from, to = rand(rng, 1:l, 2)
-    from, to = from > to ? (to, from)  : (from, to)
+    from, to = from > to ? (to, from) : (from, to)
     for i in from:to
         vswap!(c1, c2, i)
     end
@@ -97,14 +97,14 @@ end
 
 Shuffle crossover between the parents `v1` and `v2` that performs recombination similar to [`SPX`](@ref) preliminary shuffling these parents.
 """
-function SHFX(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
+function SHFX(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
     l = length(v1)
     # shuffle and perform 1-point XO
     prm = randperm(rng, l)
-    tmp1, tmp2 = SPX(view(v1,prm), view(v2,prm), rng=rng)
+    tmp1, tmp2 = SPX(view(v1, prm), view(v2, prm), rng = rng)
     # unshuffle offspring
     c1, c2 = similar(tmp1), similar(tmp2)
-    for (i,j) in enumerate(prm)
+    for (i, j) in enumerate(prm)
         c1[j] = tmp1[i]
         c2[j] = tmp2[i]
     end
@@ -116,7 +116,7 @@ end
 
 Uniform crossover between `v1` and `v2` individuals.
 """
-function UX(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
+function UX(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
     l = length(v1)
     c1 = copy(v1)
     c2 = copy(v2)
@@ -135,14 +135,18 @@ end
 Returns a uniform (binomial) crossover function, see [Recombination Interface](@ref), function with the probability `Cr` [^2].
 
 The crossover probability value must be in unit interval, ``Cr \\in [0,1]``.
+
+# References
+
+[^2]: K. V. Price and R. M. Storn and J. A. Lampinen, "Differential evolution: A practical approach to global optimization", Springer, 2005.
 """
 function BINX(Cr::Real = 0.5)
-    function binxvr(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
+    function binxvr(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
         l = length(v1)
         c1 = copy(v1)
         c2 = copy(v2)
         j = rand(rng, 1:l)
-        for i in (((1:l).+j.-2).%l).+1
+        for i in (((1:l) .+ j .- 2) .% l) .+ 1
             if rand(rng) <= Cr
                 vswap!(c1, c2, i)
             end
@@ -160,13 +164,13 @@ Returns an exponential crossover function, see [Recombination Interface](@ref), 
 The crossover probability value must be in unit interval, ``Cr \\in [0,1]``.
 """
 function EXPX(Cr::Real = 0.5)
-    function expxvr(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
+    function expxvr(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
         l = length(v1)
         c1 = copy(v1)
         c2 = copy(v2)
         j = rand(rng, 1:l)
         switch = true
-        for i in (((1:l).+j.-2).%l).+1
+        for i in (((1:l) .+ j .- 2) .% l) .+ 1
             i == j && continue
             if switch && rand(rng) <= Cr
                 c1[i] = v1[i]
@@ -184,14 +188,18 @@ end
     BSX(k::Int)
 
 Binary Subset Crossover[^7]. Produces an offspring by first pooling the unique
-items of the two parents, and then creating each offspring by sampling without 
+items of the two parents, and then creating each offspring by sampling without
 replacement at most `k` elements from the pool of items.
+
+# References
+
+[^7]: M. A. Wolters, “A Genetic Algorithm for Selection of Fixed-Size Subsets with Application to Design Problems”, J. Stat. Soft., vol. 68, no. 1, pp. 1–18, Nov. 2015.
 """
 function BSX(k::Int)
-    function BSX(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector{Bool}}
+    function BSX(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector{Bool}}
         l = length(v1) # get number of available elements
         pooled = findall(v1 .| v2) # pool parents selections
-        K = min(k,length(pooled)) # cannot sample more than the items in pool
+        K = min(k, length(pooled)) # cannot sample more than the items in pool
         c1 = falses(l) # init child 1
         c2 = falses(l) # init child 2
         c1[shuffle(rng, pooled)[1:K]] .= true # fill child 1 with sample from pool w/o replacement
@@ -210,14 +218,14 @@ end
 
 Returns a randomly assembled offspring and its inverse from the elements of parents `v1` and `v2`.
 """
-function DC(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
+function DC(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
     l = length(v1)
     c1 = similar(v1)
     c2 = similar(v2)
     sltc = rand(rng, Bool, 2, l)
     for i in 1:l
-        c1[i] = sltc[1,i] ? v1[i] : v2[i]
-        c2[i] = sltc[2,i] ? v2[i] : v1[i]
+        c1[i] = sltc[1, i] ? v1[i] : v2[i]
+        c2[i] = sltc[2, i] ? v2[i] : v1[i]
     end
     return c1, c2
 end
@@ -228,8 +236,8 @@ end
 Returns a weighted average recombination operation, see [Recombination Interface](@ref), which generate an offspring as weighted average of the parents `v1` and `v2` with the weights `w`.
 """
 function WAX(w::Vector{<:Real})
-    function wavexvr(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
-        c1 = (v1+v2)./w
+    function wavexvr(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
+        c1 = (v1 + v2) ./ w
         return c1, copy(c1)
     end
     return wavexvr
@@ -240,8 +248,8 @@ end
 
 Average crossover generates an offspring by taking average of the parents `v1` and `v2`. 
 """
-function AX(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
-    c1 = (v1+v2)./2
+function AX(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
+    c1 = (v1 + v2) ./ 2
     return c1, copy(c1)
 end
 
@@ -257,11 +265,11 @@ where ``\\alpha_i`` is chosen uniform y in the interval ``[-d;d+1]``.
 
 """
 function IC(d::Real = 0.0)
-    function intermxvr(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
+    function intermxvr(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
         l = length(v1)
-        α = (1.0+2d) * rand(rng, l) .- d
+        α = (1.0 + 2d) * rand(rng, l) .- d
         c1 = v2 .+ α .* (v1 - v2)
-        α = (1.0+2d) * rand(rng, l) .- d
+        α = (1.0 + 2d) * rand(rng, l) .- d
         c2 = v1 .+ α .* (v2 - v1)
         return c1, c2
     end
@@ -280,8 +288,8 @@ where ``\\alpha`` is chosen uniform randomly in the interval ``[-d;d+1]``.
 
 """
 function LC(d::Real = 0.0)
-    function linexvr(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
-        α1, α2 = (1.0+2d) * rand(rng, 2) .- d
+    function linexvr(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
+        α1, α2 = (1.0 + 2d) * rand(rng, 2) .- d
         c1 = v2 .+ α2 * (v1 - v2)
         c2 = v1 .+ α1 * (v2 - v1)
         return c1, c2
@@ -298,10 +306,14 @@ Heuristic crossover (HX) recombination operation[^3] generates offspring `u` and
 - ``v = y + r (y - x)``
 
 where ``r`` is chosen uniform randomly in the interval ``[0;1)``.
+
+# References
+
+[^3]: Z. Michalewicz, T. Logan,  S. Swaminathan. "Evolutionary operators for continuous convex parameter spaces." Proceedings of the 3rd Annual conference on Evolutionary Programming, 1994.
 """
-function HX(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
-    c1 = v1 .+ rand(rng)*(v1 .- v2)
-    c2 = v2 .+ rand(rng)*(v2 .- v1)
+function HX(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
+    c1 = v1 .+ rand(rng) * (v1 .- v2)
+    c2 = v2 .+ rand(rng) * (v2 .- v1)
     return c1, c2
 end
 
@@ -309,9 +321,13 @@ end
     LX(μ::Real = 0.0, b::Real = 0.2)
 
 Returns a Laplace crossover (LX) recombination operation[^4], see [Recombination Interface](@ref).
+
+# References
+
+[^4]: K. Deep, M. Thakur, "A new crossover operator for real coded genetic algorithms", Applied Mathematics and Computation 188, 2007, 895–912
 """
 function LX(μ::Real = 0.0, b::Real = 0.2) # location μ, scale b > 0
-    function lxxvr(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
+    function lxxvr(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
         u = rand(rng)
         β = u > 0.5 ? μ + b * log(u) : μ - b * log(u)
         S = β * abs.(v1 - v2)
@@ -326,9 +342,13 @@ end
     MILX(μ::Real = 0.0, b_real::Real = 0.15, b_int::Real = 0.35)
 
 Returns a mixed integer Laplace crossover (MI-LX) recombination operation[^5], see [Recombination Interface](@ref).
+
+# References
+
+[^5]: K. Deep, K. P. Singh, M. L. Kansal, and C. Mohan, "A real coded  genetic algorithm for solving integer and mixed integer optimization problems.", Appl. Math. Comput. 212, 505-518, 2009
 """
 function MILX(μ::Real = 0.0, b_real::Real = 0.15, b_int::Real = 0.35) # location μ, scale b > 0
-    function milxxvr(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
+    function milxxvr(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
         @assert all([typeof(a) == typeof(b) for (a, b) in zip(v1, v2)]) "Types of variables in vectors do not match"
         l = length(v1)
         U, R = rand(rng, l), rand(rng, l)
@@ -347,19 +367,23 @@ end
 
 Returns a Simulated Binary Crossover (SBX) recombination operation, see [Recombination Interface](@ref),
 with the mutation probability `pm` of the recombinant component, and is the crossover distribution index `η`[^6].
+
+# References
+
+[^6]: K. Deb, R. B. Agrawal, "Simulated Binary Crossover for Continuous Search Space", Complex Syst., 9., 1995
 """
 function SBX(pm::Real = 0.5, η::Integer = 2)
-    function sbxv(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
+    function sbxv(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
         n = length(v1)
         u = rand(rng, n)
         mask = u .<= 0.5
         mask_neg = u .> 0.5
         β = similar(v1)
-        β[mask] .= (2*u[mask]).^(1/(η+1))
-        β[mask_neg] .= (2*(1 .- u[mask_neg])).^(-1/(η+1))
-        μ = (v1 + v2)./2
+        β[mask] .= (2 * u[mask]) .^ (1 / (η + 1))
+        β[mask_neg] .= (2 * (1 .- u[mask_neg])) .^ (-1 / (η + 1))
+        μ = (v1 + v2) ./ 2
         diff = v1 - v2
-        c = β.*diff./2
+        c = β .* diff ./ 2
         mask_set = n == 1 ? [1] : rand(rng, n) .<= pm
         c1 = copy(μ) # c2 = μ - c
         c1[mask_set] .-= c[mask_set]
@@ -381,10 +405,10 @@ Partially mapped crossover which maps ordering and values information from
 the parents `v1` and `v2` to  the offspring. A portion of one parent is mapped onto
 a portion of the other parent string and the remaining information is exchanged.
 """
-function PMX(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
+function PMX(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
     s = length(v1)
     from, to = rand(rng, 1:s, 2)
-    from, to = from > to ? (to, from)  : (from, to)
+    from, to = from > to ? (to, from) : (from, to)
     c1 = similar(v1)
     c2 = similar(v2)
 
@@ -393,7 +417,7 @@ function PMX(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractV
     c2[from:to] = v1[from:to]
 
     # Fill in from parents
-    for i in vcat(1:from-1, to+1:s)
+    for i in vcat(1:(from - 1), (to + 1):s)
         # Check conflicting offspring
         in1 = inmap(v1[i], c1, from, to)
         if in1 == 0
@@ -428,25 +452,25 @@ end
 Order crossover constructs an offspring by choosing a substring of one parent
 and preserving the relative order of the elements of the other parent.
 """
-function OX1(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
+function OX1(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
     s = length(v1)
     from, to = rand(rng, 1:s, 2)
-    from, to = from > to ? (to, from)  : (from, to)
+    from, to = from > to ? (to, from) : (from, to)
     c1 = zero(v1)
     c2 = zero(v2)
     # Swap
     c1[from:to] = v2[from:to]
     c2[from:to] = v1[from:to]
     # Fill in from parents
-    k = to+1 > s ? 1 : to+1 #child1 index
-    j = to+1 > s ? 1 : to+1 #child2 index
-    for i in vcat(to+1:s,1:from-1)
-        while in(v1[k],c1)
-            k = k+1 > s ? 1 : k+1
+    k = to + 1 > s ? 1 : to + 1 #child1 index
+    j = to + 1 > s ? 1 : to + 1 #child2 index
+    for i in vcat((to + 1):s, 1:(from - 1))
+        while in(v1[k], c1)
+            k = k + 1 > s ? 1 : k + 1
         end
         c1[i] = v1[k]
-        while in(v2[j],c2)
-            j = j+1 > s ? 1 : j+1
+        while in(v2[j], c2)
+            j = j + 1 > s ? 1 : j + 1
         end
         c2[i] = v2[j]
     end
@@ -478,7 +502,7 @@ function CX(v1::T, v2::T; kwargs...) where {T <: AbstractVector}
                 c2[idx] = v2[idx]
                 c1i[idx] = false
                 c2i[idx] = false
-                idx = inmap(v2[idx],v1,1,s)
+                idx = inmap(v2[idx], v1, 1, s)
             end
         else
             #cycle from v2
@@ -487,13 +511,13 @@ function CX(v1::T, v2::T; kwargs...) where {T <: AbstractVector}
                 c2[idx] = v1[idx]
                 c1i[idx] = false
                 c2i[idx] = false
-                idx = inmap(v1[idx],v2,1,s)
+                idx = inmap(v1[idx], v2, 1, s)
             end
         end
         f1 ⊻= true
-        k = inmap(true,c2i,1,s)
+        k = inmap(true, c2i, 1, s)
     end
-    return c1,c2
+    return c1, c2
 end
 
 """
@@ -503,7 +527,7 @@ Order-based crossover selects at random several positions in the parent `v1`, an
 the order of the elements in the selected positions of the parent `v1` is imposed on
 the parent `v2`.
 """
-function OX2(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
+function OX2(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
     s = length(v1)
     c1 = copy(v1)
     c2 = copy(v2)
@@ -511,24 +535,24 @@ function OX2(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractV
 
     for i in 1:s
         if rand(rng, Bool)
-            idx1 = inmap(v2[i],v1,1,s)
-            idx2 = inmap(v1[i],v2,1,s)
+            idx1 = inmap(v2[i], v1, 1, s)
+            idx2 = inmap(v1[i], v2, 1, s)
             c1[idx1] = Z
             c2[idx2] = Z
         end
     end
 
     for i in 1:s
-        if !in(v2[i],c1)
-            tmpin = inmap(Z,c1,1,s)
+        if !in(v2[i], c1)
+            tmpin = inmap(Z, c1, 1, s)
             c1[tmpin] = v2[i]
         end
-        if !in(v1[i],c2)
-            tmpin = inmap(Z,c2,1,s)
+        if !in(v1[i], c2)
+            tmpin = inmap(Z, c2, 1, s)
             c2[tmpin] = v1[i]
         end
     end
-    return c1,c2
+    return c1, c2
 end
 
 """
@@ -539,7 +563,7 @@ It selects a random set of positions in the parents `v1` and `v2`, then imposes
 the position of the selected elements of one parent on the corresponding elements
 of the other parent.
 """
-function POS(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
+function POS(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
     s = length(v1)
     c1 = zero(v1)
     c2 = zero(v2)
@@ -550,19 +574,19 @@ function POS(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractV
             c1[i] = v2[i]
             c2[i] = v1[i]
         end
-end
+    end
 
     for i in 1:s
-        if !in(v1[i],c1)
-            tmpin = inmap(Z,c1,1,s)
+        if !in(v1[i], c1)
+            tmpin = inmap(Z, c1, 1, s)
             c1[tmpin] = v1[i]
         end
-        if !in(v2[i],c2)
-            tmpin = inmap(Z,c2,1,s)
+        if !in(v2[i], c2)
+            tmpin = inmap(Z, c2, 1, s)
             c2[tmpin] = v2[i]
         end
     end
-    return c1,c2
+    return c1, c2
 end
 
 """
@@ -572,15 +596,15 @@ Subset crossover operator creates new offspring by pooling the unique indices of
 the two parent vectors `v1` and `v2`, and then sampling a set of unique indices
 from this pool, uniformly at random.
 """
-function SSX(v1::T, v2::T; rng::AbstractRNG=default_rng()) where {T <: AbstractVector}
+function SSX(v1::T, v2::T; rng::AbstractRNG = default_rng()) where {T <: AbstractVector}
     l = length(v1)
     pool = unique([v1;v2])
     p = length(pool)
     c1, c2 = if l <= p
-        pool[randperm(p)[1:l]], pool[randperm(p)[1:l]] 
+        pool[randperm(p)[1:l]], pool[randperm(p)[1:l]]
     else
         rand(pool, l), rand(pool, l)
-    end 
+    end
     return c1, c2
 end
 
@@ -594,14 +618,15 @@ end
 
 Perform an arbitrary subtree swap between the expressions `t1` and `t2`.
 """
-function crosstree(t1::Expr, t2::Expr; rng::AbstractRNG=default_rng())
+function crosstree(t1::Expr, t2::Expr; rng::AbstractRNG = default_rng())
     tt1, tt2 = copy(t1), copy(t2)
-    i, j = rand(rng, 1:nodes(t1)-1), rand(rng, 1:nodes(t2)-1)
-    ex1 = tt1[i]
-    ex2 = tt2[j]
-    tt1[i] = ex2
-    tt2[j] = ex1
-    tt1, tt2
+    i, j = rand(rng, 1:(subexpression_count(t1) - 1)),
+        rand(rng, 1:(subexpression_count(t2) - 1))
+    ex1 = subexpression(tt1, i)
+    ex2 = subexpression(tt2, j)
+    replace_subexpression!(tt1, ex2, i)
+    replace_subexpression!(tt2, ex1, j)
+    return tt1, tt2
 end
 
 
@@ -610,7 +635,7 @@ end
 function vswap!(v1::T, v2::T, idx::Int) where {T <: AbstractVector}
     val = v1[idx]
     v1[idx] = v2[idx]
-    v2[idx] = val
+    return v2[idx] = val
 end
 
 function inmap(v::T, c::AbstractVector{T}, from::Int, to::Int) where {T}
@@ -622,4 +647,3 @@ function inmap(v::T, c::AbstractVector{T}, from::Int, to::Int) where {T}
     end
     return exists
 end
-

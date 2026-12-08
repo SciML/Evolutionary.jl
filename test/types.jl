@@ -1,5 +1,8 @@
-import Evolutionary: value, population_size, default_options, minimizer,
-                     initial_state, update_state!
+using Evolutionary
+import NLSolversBase: value, value!
+using Test
+import Evolutionary: population_size, default_options, minimizer,
+    initial_state, update_state!
 
 # mock state
 mutable struct TestOptimizerState <: Evolutionary.AbstractOptimizerState
@@ -12,11 +15,11 @@ Evolutionary.minimizer(state::TestOptimizerState) = state.individual
 
 # mock optimizer
 Base.@kwdef struct TestOptimizer <: Evolutionary.AbstractOptimizer
-    metrics::Vector{ConvergenceMetric}=[Evolutionary.AbsDiff(1e-10)]
+    metrics::Vector{ConvergenceMetric} = [Evolutionary.AbsDiff(1.0e-10)]
 end
 Evolutionary.population_size(method::TestOptimizer) = 5
-Evolutionary.default_options(method::TestOptimizer) = Dict(:iterations =>10,)
-Evolutionary.initial_state(method, options, d, population) = 
+Evolutionary.default_options(method::TestOptimizer) = Dict(:iterations => 10)
+Evolutionary.initial_state(method, options, d, population) =
     TestOptimizerState(population[end], value(d, population[end]))
 function Evolutionary.update_state!(d, constraints, state::TestOptimizerState, population::AbstractVector, method, opts, itr)
     i = rand(1:population_size(method))
@@ -24,4 +27,3 @@ function Evolutionary.update_state!(d, constraints, state::TestOptimizerState, p
     state.fitness = value!(d, state.individual)
     return false
 end
-
