@@ -130,7 +130,9 @@ function show(io::IO, r::EvolutionaryOptimizationResults)
     print(io, " * Found with\n")
     print(io, "    Algorithm: $(summary(r))\n")
     print(io, "\n")
-    if length(r.metrics) > 0
+    if any(cm -> cm isa Never, r.metrics)
+        print(io, " * Convergence metrics disabled by Never\n\n")
+    elseif length(r.metrics) > 0
         print(io, " * Convergence measures\n")
         maxdsclen = maximum(length(description(cm)) for cm in r.metrics)
         rpd = " "^4
@@ -138,7 +140,7 @@ function show(io::IO, r::EvolutionaryOptimizationResults)
             sgn = converged(cm) ? "≤" : "≰"
             dsc = description(cm)
             lpd = " "^(maxdsclen + 1 - length(dsc))
-            !isa(cm, Never) && print(io, "$rpd$dsc$lpd= $(diff(cm)) $sgn $(tolerance(cm))\n")
+            print(io, "$rpd$dsc$lpd= $(diff(cm)) $sgn $(tolerance(cm))\n")
         end
         print(io, "\n")
     end

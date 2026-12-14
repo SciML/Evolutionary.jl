@@ -216,6 +216,18 @@ include("types.jl")
 
 end
 
+mutable struct LazyDisplayMetric <: ConvergenceMetric
+    tol::Float64
+    Δ::Vector{Float64}
+    LazyDisplayMetric() = new(0.1)
+end
+Evolutionary.description(::LazyDisplayMetric) = "lazy difference"
+Evolutionary.diff(m::LazyDisplayMetric) = maximum(m.Δ)
+function Evolutionary.assess!(m::LazyDisplayMetric, ::Evolutionary.AbstractOptimizerState)
+    m.Δ = [1.0]
+    return false
+end
+
 @testset "Never convergence metric" begin
     flat(x) = 1.0
     function solve(method; kwargs...)
@@ -249,6 +261,32 @@ end
             @test ga.metrics == metrics
             @test absdiff.tol == 1.0e-12
         end
+    end
+
+    @testset "disabled metric display" begin
+        metric = Evolutionary.AbsDiff(0.2)
+        ga = GA(metrics = ConvergenceMetric[metric])
+        first = solve(ga)
+        @test Evolutionary.converged(first)
+        @test occursin(Evolutionary.description(metric), sprint(show, first))
+        @test occursin("Convergence metrics disabled by Never", sprint(show, solve(GA(metrics = [never]))))
+        push!(ga.metrics, never)
+        calls = Ref(0)
+        changing(x) = Float64(calls[] += 1)
+        opts = Evolutionary.Options(iterations = 5, successive_f_tol = 0)
+        res = Evolutionary.optimize(changing, ones(3), ga, opts)
+        @test Evolutionary.iterations(res) == 5
+        @test !Evolutionary.converged(res)
+        output = sprint(show, res)
+        @test occursin("Convergence metrics disabled by Never", output)
+        @test !occursin(Evolutionary.description(metric), output)
+
+        lazy = LazyDisplayMetric()
+        res = solve(GA(metrics = ConvergenceMetric[lazy, never]))
+        output = sprint(show, res)
+        @test occursin("Convergence metrics disabled by Never", output)
+        @test occursin("Work counters", output)
+        @test occursin("f(x) calls:", output)
     end
 
     @testset "other stopping conditions" begin
