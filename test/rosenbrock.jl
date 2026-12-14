@@ -119,6 +119,16 @@ using StableRNGs
         @test !Evolutionary.update_state!(objfun, constraints, state, population, m, opts, 2)
     end
 
+    for T in (Float32, Float64)
+        steps = T[0.25 1; -0.5 2]
+        step = view(steps, :, 1)
+        Evolutionary.scale_cmaes_step!(step, -1)
+        step .= (T(0.25), T(-0.5))
+        @test @allocated(Evolutionary.scale_cmaes_step!(step, -1)) == 0
+        @test step == T[0.5, -1]
+        @test steps[:, 2] == T[1, 2]
+    end
+
     # CMA-ES under random selection: the step size neither collapses nor explodes,
     # and the covariance matrix stays symmetric
     Random.seed!(rng, 42)

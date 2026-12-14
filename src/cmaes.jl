@@ -134,6 +134,8 @@ function initial_state(method::CMAES, options, objfun, population)
     )
 end
 
+scale_cmaes_step!(yi, e) = (yi .= ldexp.(yi, -e))
+
 function update_state!(
         objfun, constraints, state::CMAESState{T, TI}, population::AbstractVector{TI},
         method::CMAES, options, itr
@@ -206,7 +208,7 @@ function update_state!(
     function rank_one(w, zi, yi)
         w ≥ 0 && return w * (yi * yi')
         n, e = frexp(norm(B * zi))
-        y = ldexp.(yi, -e)
+        y = scale_cmaes_step!(yi, e)
         return (iszero(n) ? zero(n) : N / n^2) * w * (y * y')
     end
     rank_μ = c_μ * sum(rank_one(w, zi, yi) for (w, zi, yi) in zip(w, eachcol(z_λ), eachcol(y_λ)))
