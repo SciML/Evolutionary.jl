@@ -13,6 +13,9 @@ Consider ``M`` the number of individuals in the population, ``P`` the position o
 ``Fitness(P) = 2 - SP + \\frac{2(SP - 1)(P - 1)}{(M - 1)}``
 
 Linear ranking allows values of selective pressure in [1.0, 2.0].
+Larger fitness values rank higher and receive greater selection weight when `sp > 1`.
+[`GA`](@ref) passes its minimization objective values directly to the selector.
+To favor smaller objective values, use [`tournament`](@ref) or pass negated objective values to `ranklinear`.
 
 # References
 
@@ -20,17 +23,42 @@ Linear ranking allows values of selective pressure in [1.0, 2.0].
 """
 function ranklinear(sp::Real)
     @assert 1.0 <= sp <= 2.0 "Selective pressure has to be in range [1.0, 2.0]."
+    weight_type = float(promote_type(typeof(sp), Float64))
     function rank(
             fitness::Vector{<:Real}, N::Int;
             rng::AbstractRNG = default_rng()
         )
         λ = length(fitness)
-        idx = sortperm(fitness)
-        ranks = zeros(λ)
-        for i in 1:λ
-            ranks[i] = (2 - sp + 2 * (sp - 1) * (idx[i] - 1) / (λ - 1)) / λ
+        if λ == 1
+            selected = fill(1, N)
+            # Preserve one RNG draw per selection.
+            for _ in eachindex(selected)
+                rand(rng)
+            end
+            return selected
         end
-        return pselection(rng, ranks, N)
+        pressure_offset = sp - 1
+        # Subtract the rational offset from 1 to avoid doubling its denominator.
+        minimum_weight = convert(weight_type, sp isa Rational ? 1 - pressure_offset : 2 - sp)
+        weight_span = 2 * convert(weight_type, pressure_offset)
+        weights = Vector{Float64}(undef, λ)
+        for (rank, index) in enumerate(sortperm(fitness))
+            rank_fraction = (rank - 1) / (λ - 1)
+            weights[index] = (minimum_weight + weight_span * rank_fraction) / λ
+        end
+        last_positive = findlast(>(0), weights)
+        last_positive === nothing && return pselection(rng, weights, N)
+
+        cumulative = accumulate(+, weights)
+        total = last(cumulative)
+        selected = Vector{Int}(undef, N)
+        for i in eachindex(selected)
+            draw = rand(rng) * total
+            index = searchsortedlast(cumulative, draw; lt = (<)) + 1
+            # A scaled draw can round up to the total.
+            selected[i] = min(index, last_positive)
+        end
+        return selected
     end
     return rank
 end
