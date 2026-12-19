@@ -131,6 +131,26 @@ function assess!(m::GD, state::AbstractOptimizerState)
     return converged(m)
 end
 
+"""
+"Never converges" metric for single objective optimization.
+
+This allows one to force the optimization algorithm to run for a given number of iterations.
+
+`Never` takes precedence over all other convergence criteria: if it is among the
+`metrics` of an optimizer, the other metrics are not assessed, and the `abstol` and
+`reltol` options are ignored. The iteration limit, the time limit, callbacks, and
+state-based termination still apply.
+
+`Never` has no difference or tolerance value, so `Evolutionary.diff` and
+`Evolutionary.tolerance` return `NaN` for it.
+"""
+mutable struct Never <: ConvergenceMetric
+end
+description(m::Never) = "never converges (fixed number of iterations)"
+assess!(m::Never, state::AbstractOptimizerState) = false
+converged(m::Never) = false
+diff(m::Never) = NaN
+tolerance(m::Never) = NaN
 
 """
     spread(S,R)
