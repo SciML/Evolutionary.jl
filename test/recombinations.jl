@@ -3,6 +3,10 @@ using Test
 using Random
 using StableRNGs
 
+struct ZeroDraws <: AbstractRNG end
+Random.rand(::ZeroDraws) = 0.0
+Random.rand(::ZeroDraws, ::UnitRange{Int}) = 2
+
 @testset "Recombinations" begin
 
     rng = StableRNG(42)
@@ -76,9 +80,11 @@ using StableRNGs
         v2 = fill(0, 10)
 
         xvr = BINX(0.0)
-        @test first(xvr(v1, v2)) == v1
+        @test count(!iszero, first(xvr(v1, v2))) == 1
         xvr = BINX(1.0)
-        @test last(xvr(v1, v2)) == v1
+        @test first(xvr(v1, v2)) == v1
+        @test BINX(0.0)([1:4;], [5:8;], rng = ZeroDraws()) == ([5, 2, 7, 8], [1, 6, 3, 4])
+        @test BINX(1.0)([1:4;], [5:8;], rng = ZeroDraws()) == ([1, 2, 3, 4], [5, 6, 7, 8])
         xvr = BINX(0.5)
         m1, m2 = xvr(v1, v2)
         @test m1 .+ m2 == v1

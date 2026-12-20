@@ -85,7 +85,7 @@ using StableRNGs
     # Testing: DE
     selections = [:rand => random, :perm => permutation, :rndoff => randomoffset, :best => best]
     mutations = [:exp => EXPX(0.5), :bin => BINX(0.5)]
-    opts = Evolutionary.Options(rng = rng, successive_f_tol = 25)
+    opts = Evolutionary.Options(rng = rng, successive_f_tol = 100)
     @testset "DE settings" for (sn, ss) in selections, (mn, ms) in mutations, n in 1:2
         Random.seed!(rng, 1)
         result = Evolutionary.optimize(
@@ -103,5 +103,22 @@ using StableRNGs
         #println(Evolutionary.minimizer(result))
         test_result(result, N, 1.0e-4)
     end
+
+    # DE crosses each mutant with its target; gene values can't show it, as a mutant may equal any member
+    Np, n = 50, 50
+    x = [fill(sqrt(k + 1.0), n) for k in 1:Np]
+    population = deepcopy(x)
+    partners = empty(x)
+    binx = BINX(0.9)
+    record(v1, v2; kwargs...) = (push!(partners, copy(v2)); binx(v1, v2; kwargs...))
+    m = DE(populationSize = Np, F = 0.5, recombination = record)
+    opts = Evolutionary.Options(rng = StableRNG(14))
+    objfun = Evolutionary.EvolutionaryObjective(v -> 0.0, first(population))
+    state = Evolutionary.initial_state(m, opts, objfun, population)
+    fill!(state.fitness, 0.0) # every trial replaces its target
+    Evolutionary.update_state!(objfun, Evolutionary.NoConstraints(), state, population, m, opts, 1)
+    target = count(population[i][j] == x[i][1] for i in 1:Np, j in 1:n) / (Np * n)
+    @test partners == x
+    @test 0.05 < target < 0.15
 
 end
