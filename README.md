@@ -1,6 +1,6 @@
 # Evolutionary
 
-A Julia package for [evolutionary](http://www.scholarpedia.org/article/Evolution_strategies) & [genetic](http://en.wikipedia.org/wiki/Genetic_algorithm) algorithms.
+A Julia package for [evolutionary](http://www.scholarpedia.org/article/Evolution_strategies) & [genetic](https://en.wikipedia.org/wiki/Genetic_algorithm) algorithms.
 
 | **Documentation** | **Build Status** | **References** |
 |:-------------------------------------------------------------------------------:|:-----------------------------------------------------------------------------------------------:|:-:|
