@@ -66,9 +66,6 @@ Returns a relative tolerance value of the optimization `result`.
 """
 reltol(r::OptimizationResults) = error("`reltol` is not implemented for $(summary(r)).")
 
-abschange(r::OptimizationResults) = error("`abschange` is not implemented for $(summary(r)).")
-relchange(r::OptimizationResults) = error("`relchange` is not implemented for $(summary(r)).")
-
 
 """
 Evolutionary optimization result type

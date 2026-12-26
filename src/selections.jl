@@ -233,7 +233,6 @@ function pselection(rng::AbstractRNG, prob::Vector{<:Real}, N::Int)
     end
     return selected
 end
-pselection(prob, N::Int) = pselection(default_rng(), prob, N)
 
 function randexcl(rng::AbstractRNG, itr, exclude, dims::Int)
     idxs = Int[]
@@ -244,7 +243,6 @@ function randexcl(rng::AbstractRNG, itr, exclude, dims::Int)
     end
     return idxs
 end
-randexcl(itr, exclude, dims::Int) = randexcl(default_rng(), itr, exclude, dims)
 
 function twowaycomp(rc::AbstractMatrix)
     ra, ca, rb, cb = rc
