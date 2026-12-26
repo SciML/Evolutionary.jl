@@ -134,6 +134,9 @@ function initial_state(method::CMAES, options, objfun, population)
     )
 end
 
+# Julia 1.10 shares BigFloat's working precision across threads.
+const CMAES_PRECISION_LOCK = ReentrantLock()
+
 function update_state!(
         objfun, constraints, state::CMAESState{T, TI}, population::AbstractVector{TI},
         method::CMAES, options, itr
@@ -197,16 +200,46 @@ function update_state!(
     state.s_σ .= (1 - c_σ) .* state.s_σ .+ sqrt(μ_eff * c_σ * (2 - c_σ)) * (B * z̄)
     h_σ = sum(abs2, state.s_σ) / N / (1 - (1 - c_σ)^(2 * itr)) < (2 + 4 / (N + 1))
     state.s = (1 - c_c) * state.s + (h_σ * sqrt(μ_eff * c_c * (2 - c_c))) * ȳ
-    # perform rank-one update
-    rank_1 = c_1 .* state.s * state.s'
-    # perform rank-μ update with the steps y = B * D * z
+    # A zero step has no direction and contributes nothing to the active update.
     y_λ = B * D * z_λ
-    # a zero step has no direction and contributes nothing to the active update
-    active(zi) = (n = norm(B * zi); iszero(n) ? zero(n) : N / n^2)
-    rank_μ = c_μ * sum((w ≥ 0 ? 1 : active(zi)) * w * (yi * yi') for (w, zi, yi) in zip(w, eachcol(z_λ), eachcol(y_λ)))
-    # update covariance
+    rank_weights = map(w, eachcol(z_λ)) do wi, zi
+        wi ≥ 0 && return wi
+        all(iszero, zi) && return zero(wi)
+        n² = norm(B * zi)^2
+        return isfinite(n²) && n² ≥ floatmin(T) ? (N / n²) * wi : T(Inf)
+    end
     c1a = c_1 * (1 - (1 - h_σ) * c_c * (2 - c_c))
-    state.C .= (1 - c1a - c_μ * sum(w)) .* state.C + rank_1 + rank_μ
+    weight_limit = floatmax(T) / N
+    min_step = sqrt(floatmin(T))
+    max_step = sqrt(weight_limit / max(one(T), -last(w)))
+    small(x) = 0 < abs(x) < min_step
+    if -last(w) < weight_limit && all(isfinite, rank_weights) &&
+            !any(small, D.diag) && !any(small, z_λ) &&
+            all(y -> iszero(y) || min_step ≤ abs(y) < max_step, y_λ)
+        rank_1 = c_1 .* state.s * state.s'
+        rank_μ = c_μ * sum(wi * (yi * yi') for (wi, yi) in zip(rank_weights, eachcol(y_λ)))
+        state.C .= (1 - c1a - c_μ * sum(w)) .* state.C + rank_1 + rank_μ
+    else
+        lock(CMAES_PRECISION_LOCK) do
+            # Keep cancellation residuals across the Float64 exponent range.
+            setprecision(BigFloat, 2200) do
+                z_wide = BigFloat.(z_λ)
+                y_wide = BigFloat.(B) * Diagonal(BigFloat.(D.diag)) * z_wide
+                w_wide = BigFloat.(w)
+                s_wide = BigFloat.(state.s)
+                rate = BigFloat(c_μ)
+                rank_μ = sum(zip(w_wide, eachcol(z_wide), eachcol(y_wide))) do (wi, zi, yi)
+                    if wi < 0
+                        n² = sum(abs2, zi)
+                        wi = iszero(n²) ? zero(wi) : N * wi / n²
+                    end
+                    return wi * (yi * yi')
+                end
+                state.C .= (1 - BigFloat(c1a) - rate * sum(w_wide)) .* BigFloat.(state.C) +
+                    BigFloat(c_1) .* (s_wide * s_wide') + rate * rank_μ
+            end
+        end
+    end
     # adapt step-size σ
     state.σ = σ * exp(min(1, (c_σ / d_σ) * (sum(abs2, state.s_σ) / N - 1) / 2))
 
