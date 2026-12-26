@@ -29,6 +29,7 @@ function functional_suite()
     @safetestset "Multi-objective EA" include("moea.jl")
     @safetestset "Regression" include("regression.jl")
     @safetestset "Genetic Programming" include("gp.jl")
+    @safetestset "Issues" include("issues.jl")
     return nothing
 end
 
