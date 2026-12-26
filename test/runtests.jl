@@ -7,11 +7,6 @@ using SciMLTesting
 # Both run the same set of files, so they share one body thunk; `all = ["Core"]`
 # keeps the local default (GROUP unset => "All") running the suite exactly once.
 function functional_suite()
-    @safetestset "Piracy guard" begin
-        using Evolutionary
-        # Guard against accidental piracy from `import`
-        @test Evolutionary.contains !== Base.contains
-    end
     @safetestset "Types" include("types.jl")
     @safetestset "Evolutionary Objective" include("objective.jl")
     @safetestset "API" include("interface.jl")

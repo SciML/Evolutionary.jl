@@ -21,11 +21,6 @@ function symbols(ex::Expr)
     return unique!(syms)
 end
 
-function compile(ex::Expr, params::Vector{Symbol})
-    tprm = Expr(:tuple, params...)
-    return Expr(:->, tprm, ex)
-end
-
 height(ex) = isa(ex, Expr) ? maximum(height(e) for e in ex.args) + 1 : 0
 nodes(ex) = !isa(ex, Expr) ? 1 : length(ex.args) > 0 ? sum(nodes(e) for e in ex.args) : 0
 subexpression_count(ex) =
@@ -45,21 +40,6 @@ function copy_expression!(dst::Expr, src::Expr)
     dst.head = src.head
     dst.args = deepcopy(src.args)
     return dst
-end
-
-function randsubexpr(ex)
-    !isa(ex, Expr) && return ex
-    csize = map(subexpression_count, ex.args[2:end])
-    cidx = rand(1:(sum(csize) + 1)) - 1
-    return if cidx == 0
-        ex
-    else
-        nidx = something(
-            findfirst(i -> cidx <= i, cumsum(csize)),
-            throw(ArgumentError("expression subtree index is invalid"))
-        )
-        randsubexpr(ex.args[nidx + 1])
-    end
 end
 
 function subexpression(ex::Expr, idx::Int)
@@ -109,7 +89,6 @@ isonenum(root) = isnum(root) && isone(root)
 isdiv(ex) = ex in [/, div, pdiv, aq]
 isexpr(ex) = isa(ex, Expr)
 issym(ex) = isa(ex, Symbol)
-isexprsym(ex) = isexpr(ex) || issym(ex)
 isbinexpr(ex) = isexpr(ex) && length(ex.args) == 3
 
 function evaluate(ex::Expr, psyms::Dict{Symbol, Int}, vals...)
@@ -291,17 +270,6 @@ function simplify!(root)
     n == 2 && return simplifyunary!(root)
     n == 3 && return simplifybinary!(root)
     return root
-end
-
-# This doesn't extend `Base.contains` because that would be piracy
-function contains(ex::Expr, sym::Symbol)
-    for arg in ex.args
-        issym(arg) && arg == sym && return true
-        isa(arg, QuoteNode) && arg.value == sym && return true
-        isa(arg, Function) && Symbol(arg) == sym && return true
-        isexpr(arg) && return contains(arg, sym)
-    end
-    return false
 end
 
 # Construct infix string from an expression
