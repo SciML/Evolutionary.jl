@@ -74,7 +74,7 @@ minimizer(s::CMAESState) = s.fittest
 
 """Initialization of CMA-ES algorithm state"""
 function initial_state(method::CMAES, options, objfun, population)
-    @unpack μ, λ, c_1, c_c, c_μ, c_σ, σ₀, cₘ, wᵢ = method
+    (; μ, λ, c_1, c_c, c_μ, c_σ, σ₀, cₘ, wᵢ) = method
     @assert μ < λ "Offspring population must be larger then parent population"
 
     T = typeof(value(objfun))
