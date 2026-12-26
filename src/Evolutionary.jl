@@ -2,7 +2,6 @@ module Evolutionary
 using LinearAlgebra: Diagonal, Symmetric, diag, diagm, eigen, norm
 using Statistics: mean
 using Base: @kwdef
-using UnPack: @unpack
 using StackViews: StackView
 import PrecompileTools: @compile_workload, @setup_workload
 using Random: AbstractRNG, default_rng, randperm, shuffle, randn!

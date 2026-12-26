@@ -84,7 +84,7 @@ function initial_state(method::ES, options, objfun, population)
 end
 
 function update_state!(objfun, constraints, state, population::AbstractVector{IT}, method::ES, options, itr) where {IT}
-    @unpack initStrategy, recombination, srecombination, mutation, smutation, μ, ρ, λ, selection = method
+    (; recombination, srecombination, mutation, smutation, μ, ρ, λ, selection) = method
     evaltype = options.parallelization
     rng = options.rng
 
