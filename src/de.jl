@@ -46,12 +46,14 @@ function initial_state(method::DE, options, objfun, population)
     return DEState(N, fitness, offitness, copy(individual))
 end
 
-function update_state!(objfun, constraints, state, population::AbstractVector{IT}, method::DE, options, itr) where {IT}
+function update_state!(objfun, constraints, state, population::AbstractVector, method::DE, options, itr)
+    return _update_de!(objfun, constraints, state, population, method, options, method.populationSize, method.n, method.F)
+end
 
-    # setup
-    Np = method.populationSize
-    n = method.n
-    F = method.F
+function _update_de!(
+        objfun, constraints, state, population::AbstractVector{IT}, method::DE, options,
+        Np::Integer, n::Integer, F::Real
+    ) where {IT}
     rng = options.rng
 
     offspring = Array{IT}(undef, Np)
