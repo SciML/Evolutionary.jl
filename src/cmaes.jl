@@ -203,7 +203,17 @@ function update_state!(
     y_λ = B * D * z_λ
     # a zero step has no direction and contributes nothing to the active update
     active(zi) = (n = norm(B * zi); iszero(n) ? zero(n) : N / n^2)
-    rank_μ = c_μ * sum((w ≥ 0 ? 1 : active(zi)) * w * (yi * yi') for (w, zi, yi) in zip(w, eachcol(z_λ), eachcol(y_λ)))
+    rank_μ = zeros(T, N, N)
+    for (weight, zi, yi) in zip(w, eachcol(z_λ), eachcol(y_λ))
+        scale = (weight ≥ 0 ? 1 : active(zi)) * weight
+        @inbounds for j in eachindex(yi)
+            yj = conj(yi[j])
+            @simd for i in eachindex(yi)
+                rank_μ[i, j] += scale * (yi[i] * yj)
+            end
+        end
+    end
+    rank_μ .*= c_μ
     # update covariance
     c1a = c_1 * (1 - (1 - h_σ) * c_c * (2 - c_c))
     state.C .= (1 - c1a - c_μ * sum(w)) .* state.C + rank_1 + rank_μ
