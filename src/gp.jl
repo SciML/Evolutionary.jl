@@ -65,12 +65,8 @@ function randterm(rng::AbstractRNG, t::TreeGP)
     term = rand(rng, keys(t.terminals))
     return if isa(term, Symbol) || isa(term, Real)
         term
-    elseif isa(term, Function)
-        term(rng) # terminal functions must accept RNG as an argument
     else
-        # Code shouldn't reach branch but left as a catchall
-        dim = t.terminals[term]
-        dim == 1 ? rand(rng) : rand(rng, dim)
+        term(rng) # terminal functions must accept RNG as an argument
     end
 end
 randterm(t::TreeGP) = randterm(default_rng(), t)
