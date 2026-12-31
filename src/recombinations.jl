@@ -1,7 +1,7 @@
 # Recombinations
 # ==============
 """
-    average(population)
+    average(population; kwargs...)
 
 Returns an *one* offspring individual of a multi-parent recombination by averaging `population`.
 """
@@ -11,11 +11,21 @@ function average(population::Vector{T}; kwargs...) where {T <: AbstractVector}
     for i in 1:l
         obj += population[i]
     end
-    return obj ./ l
+    avg = obj ./ l
+    # Recompute overflowed coordinates in units of their largest magnitude.
+    for i in eachindex(avg)
+        if avg[i] isa AbstractFloat && !isfinite(avg[i])
+            scale = maximum(parent -> abs(parent[i]), population)
+            if isfinite(scale)
+                avg[i] = scale * mean(parent -> parent[i] / scale, population)
+            end
+        end
+    end
+    return avg
 end
 
 """
-    marriage(population)
+    marriage(population; rng=Radom.default_rng())
 
 Returns an *one* offspring individual of a multi-parent recombination by random copying from `population`.
 """
@@ -34,7 +44,7 @@ end
 # =======================
 
 """
-    average(ss::Vector{<:AbstractStrategy})
+    average(ss::Vector{<:AbstractStrategy}; kwargs...)
 
 Returns the average value of the mutation parameter ``\\sigma`` of strategies `ss`.
 """
